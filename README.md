@@ -1,232 +1,316 @@
 # Headroom
 
-**Headroom: capture thoughts, plan your day, block distractions.**
+**A small floating cloud for Windows that catches stray thoughts while you work, so you can stay on the thing in front of you.** Press a hotkey, type the thought, press Enter. Look at it at the break.
 
-Quick notes · Tasks · Calendar · Meeting bar · Focus timer · App blocker · Drop shelf · Daily snap · Check-ins
+### [Download for Windows](https://github.com/gmiqbal/ParkThatThought/releases/latest/download/ParkThatThought-Setup.exe) &nbsp;·&nbsp; [Get the Android app](https://github.com/gmiqbal/ParkThatThought/releases/download/android/Headroom.apk) (early version)
 
-(Called Park That Thought until 1.7.3. Your notes and settings carried over.)
+Free and open source. Windows 10 or 11, about 40 MB, no admin rights. No sign-up: connecting Google is optional.
 
-**A tiny floating cloud for Windows that catches stray thoughts while you work, so you can stay focused.**
+<img src="docs/list.png" width="860" alt="The Headroom list in dark and light, side by side, with tagged notes, steps, deadlines and a focus round running">
 
-Free and open source. [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/gmiqbal)
+## What it does
 
-[Thought catcher](#park-a-thought-in-two-seconds) + [Drop shelf](#a-drop-shelf-for-files-snips-and-links) + [Meeting bar](#your-calendar-floating-on-the-taskbar) + [Focus timer](#focus-rounds) + [Check-ins](#check-ins) + [Water and eye breaks](#water-and-eye-breaks) + [Reminders](#reminders) + [Focus sounds](#background-noise-and-music) + [AI pattern insights](#copy-your-patterns-for-ai)
+| | |
+|---|---|
+| **Catch thoughts** | [Quick note](#park-a-thought) from any app · [a list with steps, stars and deadlines](#the-list) · [links between notes](#links-and-shorthands) · [files, screenshots and links](#files-screenshots-and-links) · [search everything you ever parked](#thought-history) |
+| **Plan the day** | [Google Calendar in a three-day view](#your-calendar) · [weather by the hour](#weather) · [next meeting on screen, with Join](#next-meeting-always-in-view) · [camera and mic check](#camera-check) · [reminders](#reminders) |
+| **Protect focus** | [Focus timer on the cloud](#focus-rounds) · [app blocker](#block-distracting-apps) · [check-ins](#check-ins) · [noise or your own music](#background-sound) · [your stats](#your-stats) |
+| **Look after yourself** | [I feel off](#i-feel-off), for when something is wrong and you can't name it · [water and eye breaks](#water-and-eye-breaks) |
+| **On your phone** | [Android app](#android-app) with the same notes, steps, stars and reminders · [sync through your own Google Drive](#sync-through-your-google-drive) |
 
-You're in the middle of something and a thought pops up: "look this up", "reply to Sam", "did I pay that bill?". Instead of switching apps (and losing 20 minutes), you park it in two seconds and keep going. At your next break, every thought gets one of three exits: done, later, or let go.
-
-**Capture now, decide at the break.**
-
-**Watch the 2 minute intro:**
-
-https://github.com/user-attachments/assets/a64c7b7c-dccb-46dc-8da6-4e4af4c51c2d
-
-<img src="docs/list.png" width="848" alt="The list in dark and light mode, with a focus round running">
-
-**Contents:** [Why I made it](#why-i-made-it) · [Who it's for](#who-its-for) · [Install](#install-about-2-minutes) · [Tour](#a-quick-tour) · [Drop shelf](#a-drop-shelf-for-files-snips-and-links) · [Calendar](#your-calendar-floating-on-the-taskbar) · [Focus](#focus-rounds) · [Keys](#keys-and-clicks) · [Privacy](#privacy) · [Updating](#updating) · [Uninstall](#uninstall) · [Questions](#questions) · [Run from source](#run-from-source) · [Support](#support)
-
-## Why I made it
-
-I made it in grad school. I was juggling courses, a research project, chores and my hobbies, and while I worked on one thing, thoughts about the others kept showing up. Acting on one might take five minutes, but it cost me the focus I had on the task in front of me, and getting that back took much longer. So I wanted a place to drop the thought in two seconds and trust it would be there at the break. That's this app. The focus timer, the floating meeting bar and the camera check came later, built on the same idea.
+**On this page:** [Who it's for](#who-its-for) · [The tour](#the-tour) · [Install](#install) · [Keys and clicks](#keys-and-clicks) · [Privacy](#privacy) · [Updating](#updating) · [Uninstall](#uninstall) · [Questions](#questions) · [Run from source](#run-from-source) · [Support](#support) · [License](#license)
 
 ## Who it's for
 
-- **People with ADHD or time blindness** who lose focus to their own thoughts, and lose track of time once they follow one.
-- **Anyone who works in focus sessions** (Pomodoro or similar): students, researchers, programmers, writers.
-- **People who want privacy on screen.** The cloud only shows a number, the quick note box never shows your other notes, and the app is hidden from screen shares and screenshots. Safe in a meeting, on a call or next to your boss.
+- **People with ADHD or time blindness.** The thought gets caught before it pulls you away, and the timer and next meeting stay in view.
+- **Anyone who works in focus sessions:** students, researchers, programmers, writers.
+- **People who share a screen or an office.** The cloud shows only a number, the quick note never shows your other notes, and the app is hidden from screen shares and screenshots.
 
-It is not a full task manager. There's no account of its own and no phone app. It's one small Windows app that keeps everything on your PC; connect Google and your notes also sync between your PCs.
+It isn't a full task manager. It's the place a thought goes so you can keep working.
 
-## Install (about 2 minutes)
+**Why I made it.** I was in grad school, juggling courses, a research project, chores and hobbies. While I worked on one thing, thoughts about the others kept showing up. Acting on one might take five minutes, but getting my focus back took much longer. I wanted a place to drop the thought in two seconds and trust it would be there at the break. Everything else grew from that idea.
 
-1. Download **[ParkThatThought-Setup.exe](https://github.com/gmiqbal/ParkThatThought/releases/latest/download/ParkThatThought-Setup.exe)** (about 40 MB).
-2. Open it.
-3. **Windows will most likely show a blue box: "Windows protected your PC".** This is expected. Click **More info**, then **Run anyway**.
-4. A cloud appears on the right edge of your screen. That's it.
+## The tour
 
-No admin rights and no Python needed. It adds Headroom to the Start menu, your desktop and startup, so it's there every time you log in. If the cloud ever goes missing, double-click the desktop icon.
+### Park a thought
 
-> **Why the blue box, and is it safe?**
-> Windows shows it for any app that isn't "signed". Signing needs a paid certificate, renewed every year, that small free projects usually skip. It says nothing about what the app does.
-> - The whole app is open source: one file, [parking_lot.py](parking_lot.py), that anyone can read.
-> - It never asks for admin rights. It installs only into your own user folder.
-> - Your notes never leave your PC. There's no account and no server.
-> - The installer is built from this code and attached to each [release](https://github.com/gmiqbal/ParkThatThought/releases). Windows Defender scans it clean.
+Press **Ctrl+Alt+P** in any app, type, press **Enter**. You're back where you were. End it with `@3pm` and you get a reminder. The box never shows your other notes.
 
-## A quick tour
+Add a tag if it helps: **urgent**, **distraction** (it came from outside), **itch** (feels urgent, can wait), **lift**, **drain**, **idea**, or one of your own.
 
-### Park a thought in two seconds
+<img src="docs/demo.gif" width="560" alt="A thought is typed in the quick note box, parked with a 3:00 PM reminder, then shown in the list">
 
-Press `Ctrl+Alt+P` (or scribble the mouse up and down over the cloud), type, press `Enter`. Your cursor goes straight back to where you were typing. The box never shows your other notes.
-
-<img src="docs/quick-note.png" width="530" alt="The quick note box">
-
-Tag it if you like: **urgent**, **distraction** (from outside), **itch** (feels urgent, can wait), **lift**, **drain** or **idea**. You can make your own flags too.
+<img src="docs/quick-note.png" width="480" alt="The quick note box with a thought typed in and the urgent tag picked">
 
 ### The list
 
-Click the cloud, press `Ctrl+Alt+L`, or scribble left and right over it. Each thought gets **Done**, **Later** or **Let go**, and `Ctrl+Z` undoes anything. Nothing is ever hard deleted.
+Click the cloud or press **Ctrl+Alt+L**. Each thought ends as **Done**, **Later** or **Let go**. **Ctrl+Z** undoes, and nothing is ever hard deleted.
 
-### A drop shelf for files, snips and links
+**Steps.** Hover a note and press **+** to break it down. Enter adds the next step, and steps can go three levels deep. Drag them, or use **Alt+Right** and **Alt+Left** to move them in and out.
 
-Drag a file, a screenshot, a link or some text onto the cloud. A dashed ring shows it's ready, and it lands in your list as a note. Took a screenshot with `Win+Shift+S`? Press `Ctrl+V` in the quick note box and it's parked. Drop more files onto a note to keep them together.
+<img src="docs/steps.png" width="420" alt="A note called Conference talk split into steps, some done, with deadlines and a focus round running on one step">
 
-<img src="docs/drop-cloud.png" width="150" alt="A file dragged onto the cloud, with the dashed drop ring">
+**Starred.** Star what matters today and it shows in a Starred tab, whichever list it lives in.
 
-Files are copied in, so they stay even if the original moves or gets deleted (folders are linked, not copied). When you need one, it's right there: hover it and click its copy button, then paste it into WhatsApp, Slack or an email. Or drag it straight out into a chat, an email or a folder. Double-click opens it, right-click shows it in its folder.
+<img src="docs/starred.png" width="420" alt="The Starred tab gathering four notes from Inbox, Work, Study and Home, each showing where it came from">
 
-Need the note itself in a message? Hover it and click the copy icon at the start of its buttons, or select it and press `Ctrl+C`. **Copy all** at the bottom copies the whole list.
+**Deadlines.** The calendar button on a note sets Today, Tomorrow, Next week or any day. It turns red once it's due.
 
-<img src="docs/drop-shelf.png" width="480" alt="Notes holding a boarding pass, a snip and a lease file, with the copy buttons showing">
+**Focus on a note.** Press **▶** on a note to start a focus round on it. The note keeps count of its rounds and time.
 
-### Your calendar, floating on the taskbar
+### Links and shorthands
 
-Connect your Google account (the welcome tour asks, or Settings > Calendar > **Connect with Google**) and a small bar shows the current or next meeting with a countdown. It sits on the taskbar, or drag it anywhere to float. Click it for a three-day view with your events in their own colors; page up to a year back or ahead. All-day events sit in a strip under the dates. **+** adds an event with a description, a calendar and a color; type any start or end time (`4:10 pm`) or a length (`1h 20m`). Drag an event to move it, or change its day and times in its card; **Instant meet** starts a Google Meet call right away. Hover an event for a quick look; click it to edit, copy it or copy its link to share. Calls show **Join** on their block, and on the bar from 10 minutes before they start. Two meetings at once? The bar shows both names, one per line (or "& 1 more"), its stripe splits into their colors, hovering lists the others, and **Join** opens whichever has the call. The camera button on the bar (or right-click the cloud > **Camera check...**) opens a private **Camera check**: pick your camera, mic and speaker, check them before a call, record 5 seconds to hear yourself, and save a **Daily photo** with the date and time. Hover **Daily photo** to see two glowing eye lines so each day is framed the same, and a glowing **Look here for eye contact** mark at the top of your screen, where the camera is. Pressing **Daily photo** takes the photo, and **Timelapse** plays them back (pick a date range, or the last 30 days or year; ← → step through, the trash button moves a photo to a deleted folder) and makes a video. The bar's **+** adds an event without opening the calendar.
+**Links.** Type `[[` in a note to pick another note and link to it. Click the link to open that note. Web links open in your browser.
 
-<img src="docs/calendar-bar.png" width="690" alt="The floating meeting bar and the three-day calendar above it">
+**Shorthands.** Give a note a short key, such as `dd`. Then type `dd.write email` anywhere you add a thought, and "write email" lands as a step under that note. Set one by right-clicking a note, or in **Settings > Controls > Shorthands**.
 
-A few minutes before a meeting, a small note fades in by the cloud with the time and the meeting name, then fades out on its own after a few seconds. No buttons, no sound, never steals focus. You pick the times (30, 10 and 5 minutes before, by default). Join is on the meeting bar.
+### Files, screenshots and links
 
-<img src="docs/meeting-heads-up.png" width="460" alt="Meeting heads-up note: in 10 min, Team planning">
+Drag a file, link or piece of text onto the cloud and let go. For a screenshot, press **Win+Shift+S**, then **Ctrl+V** in the quick note. Pictures you copy from apps such as WhatsApp paste in as pictures.
 
-Your notes are never sent to Google.
+<img src="docs/drop-cloud.png" width="450" alt="After a PDF is dropped on the cloud, a bubble asks whether to keep the file and its name, just the file, or just the name">
 
-### Focus rounds
+<img src="docs/drop-shelf.png" width="420" alt="Files and a picture kept on notes in the list, shown as small tiles under each note">
 
-Press **Focus** in the list (type a time such as `7:20` in its box to run till then). The cloud shows the countdown on its outline and asks what you're working on: type it, pick the meeting coming up or a recent answer, or skip. Link focus and break, and the break starts by itself. While it runs: **Pause**, **Stop**, and **Drifted** to take out minutes you drifted off (it confirms with "Noted").
+Files are copied into the app, so the note still works if the original moves. (Folders are linked, not copied.) Drag a file back out, or use its copy button to paste it into a chat or email.
 
-<img src="docs/focus-round.png" width="451" alt="What's this round for? with one-click answers">
+### Thought history
 
-At the end, a card shows what you did. With app tracking on, it lists the apps you used, and you mark the ones that distracted you this round. **Take out** removes those minutes and shows your net focus. Then pick a break or another round. Rounds 20 minutes or less apart count as one run: the card adds the new round on (a "+25" and "25 + 25 = 50 min in a row"), and Your stats keeps your longest run.
+Every thought you park is kept. **Browse history** searches by date, tag and what became of it.
 
-<img src="docs/session-card.png" width="476" alt="Focus complete card with app buttons, Take out 2 min, Start break and Focus again">
+<img src="docs/history.png" width="560" alt="The history window: past thoughts with search, dates, type and outcome">
 
-### Check-ins
+The sparkle button copies your last 7 days, 30 days or everything as a question you can paste into any AI chat, to look for patterns. Nothing is sent until you paste it.
 
-After a long stretch at the computer without a focus round (every 45 minutes by default), the cloud asks a short question: start a focus round, take a break, log a round you forgot to time, say another task came up, tell it you're on track, or ask later. With Calendar connected it can mention what's coming up. Number keys answer it.
+<img src="docs/ai.png" width="480" alt="The sparkle menu open over the list, with choices to copy 7 days, 30 days or everything for an AI chat">
 
-<img src="docs/check-in.png" width="462" alt="Check-in: Office hours starts in 1h 24m. Want a focus round before then?">
+### Your calendar
 
-It stays quiet during calls (mic or camera in use), full screen and presentations. Pause it for an hour, the rest of the day, or until you turn it back on. Find the card distracting? Pick **Show as a dot** on it (or Settings > Check-ins > **Show as**): check-ins then wait as a small red dot on the cloud until you click it.
+Connect Google Calendar and press **Ctrl+Alt+C** for a three-day view in your own event colors.
 
-### Block distracting apps
+<img src="docs/calendar-bar.png" width="690" alt="Three days of events side by side with the weather and the meeting bar">
 
-Pick the apps that pull you away (WhatsApp, Teams, Outlook, anything) from a searchable list in Settings > **App blocker** (web apps like ChatGPT or Gemini have their own tick under their browser). Block them for 25, 50 or 90 minutes or any length (the no-entry button at the top of the list, or Settings), or turn on **Block in every focus session**. Open one anyway and it closes again with a soft low tone and a word from the cloud, every time you try, with **Pause** (open that app for a few minutes), **Allow...** (this block, 2 h, 4 h or the rest of today; hours and the rest of today carry over to your next blocks, and **Block again** in Settings undoes it) or **Stop for all**. Need just one app for a moment? Press and hold the cloud and unblock it for 3, 5 or 10 minutes. When the block ends, the cloud says your apps are unblocked and how many times you reached for them (after a focus session it's on the end card). Calls are safe: nothing closes while your mic or camera is in use.
+- **Add:** click **+**, then type a time like `4:10 pm` or a length like `1h 20m`. Pick the calendar, color and up to five reminders.
+- **Change:** drag an event to move it. Click it to edit, copy or delete it, or to copy its meeting link.
+- **Instant meet** opens a new Google Meet in one click.
+- Move up to a year back or ahead. All-day events sit in a strip on top.
+- Events marked **Free** show in the view but don't count as your next meeting.
+- If one calendar fails to load, the app names it and the rest still update.
 
-### Water and eye breaks
+### Weather
 
-While you use the laptop, a tiny character peeks out from behind the cloud: a look into the distance every 20 minutes, a sip of water every 40. Never in the first 3 minutes of a focus round. Settings can limit it to focus rounds only. It ducks back after a few seconds and clicks pass through it. Optional: a soft sound first, and a 20 second look-away countdown.
+Type your city in **Settings > Calendar** and the three-day view shows the high and low, rain chance, UV, sunrise and sunset. Hover an hour for its details. It comes from [Open-Meteo](https://open-meteo.com/), needs no account, and stays off until you type a city.
 
-<img src="docs/peek.png" width="185" alt="A water peek: Sip of water?">
+### Next meeting, always in view
+
+A small bar shows the current or next meeting with a countdown. Keep it on the taskbar, let it float, or shrink it to a pill under the cloud (**Settings > Calendar > Meeting bar > Placement > Under cloud**).
+
+<img src="docs/meeting-pill.png" width="146" alt="A small pill under the cloud: in 8 minutes, 11:00 AM, with a Join button">
+
+**Join** appears 10 minutes before. A quiet note also comes up 30, 10 and 5 minutes before. It makes no sound and doesn't take your keyboard.
+
+<img src="docs/meeting-heads-up.png" width="367" alt="A heads-up beside the cloud: Team planning in 10 minutes, at 11:00 AM">
+
+### Camera check
+
+See yourself, test your mic with a five-second recording and test your speaker before you join. Click the camera button, or right-click the cloud and pick **Camera check...**. It can also take a daily photo and turn the photos into a timelapse video.
 
 ### Reminders
 
-Add `20m`, `in 1 hour` or `at 3:30 pm` to any note, or press the bell. When it's due, a card grows out of the cloud with snooze buttons (**More** has 1 hour, 3 hours, tonight, tomorrow morning or any time), **Done**, and the note's name as a link that opens it. Reminders can repeat: every day, weekdays, every week, chosen days or every month. Several due at once share one card: a row per note, with **Done** and a **Snooze** menu, plus **Snooze all** and **Stop all**. It never takes what you are typing: it waits until you pause, or press the list hotkey to answer it from the keyboard (Enter snoozes, Esc snoozes too).
+Click the bell on a note, or press **Alt+R** while you type, and write `20m`, `in 1 hour` or `at 3:30 pm`. Reminders can repeat daily, on weekdays, weekly, on days you choose, or monthly. The card waits until you stop typing before it appears, and you can snooze it.
 
-<img src="docs/reminder.png" width="569" alt="Reminder card: Buy coffee beans, with snooze times, a More menu and Done">
+<img src="docs/reminder.png" width="556" alt="A reminder card for a note, with snooze choices, Done and Stop reminder">
 
-### Background noise and music
+### Focus rounds
 
-The **music note** button plays brown, pink or white noise made by the app (no sound files), at three volumes, or only during focus. Under **Music**, open the music folder, drop in your own songs (mp3, m4a, wav, flac, ogg and more), and pick one to play on repeat.
+Press **Focus**, or type an exact length such as `7:20`. The time runs around the outline of the cloud, so you can see how much is left without reading a number.
 
-<img src="docs/sound.png" width="718" alt="Noise menu with the Music submenu open">
+<img src="docs/focus-round.png" width="484" alt="A 25-minute focus round starting: a card asks what you are working on, and the cloud counts down inside a glowing ring">
 
-### Copy your patterns for AI
+At the end, a card lists the apps you used. Mark the ones that were a distraction, and it works out your real focus time.
 
-Every thought you park is logged on your PC: when it came, what the timer was doing, and what you did with it. The **sparkle** button copies the last 7 days, 30 days or everything as a ready-made prompt for any AI chat: the app first counts your rhythm (best hours and weekdays, streaks, late nights, rounds in a row, the minute thoughts start pulling, what you keep snoozing), and the prompt asks for patterns you probably haven't noticed, each in a small table, ending with a few small changes to try next week. Paste the answer back in to keep it.
+<img src="docs/session-card.png" width="485" alt="The end-of-round card: 50 minutes focused, 5 thoughts parked, and the apps used, with one marked as distracting">
 
-<img src="docs/ai.png" width="642" alt="The AI menu: copy last 7 days, 30 days, everything, and saved analyses">
+### Block distracting apps
 
-**Browse history** searches every thought you ever parked, by date, type and outcome.
+Pick apps from a list, choose 25, 50, 90 minutes or any length, and they stay closed. You can also block them in every focus round. If you need one, press and hold the cloud to open it for 3, 5 or 10 minutes. While your mic or camera is in use, nothing gets closed.
 
-<img src="docs/history.png" width="640" alt="The history window">
+<img src="docs/app-blocker.png" width="640" alt="App blocker settings with Steam and Discord ticked and blocking on in every focus round">
+
+### Check-ins
+
+Every 45 minutes by default, a small card asks how it's going. Answer with one number key. It stays quiet in calls, full screen apps and presentations. Change the timing, pause it, or shrink it to a dot.
+
+<img src="docs/check-in.png" width="499" alt="A check-in card: lunch starts in 1h 38m, want a focus round before then?">
+
+### Background sound
+
+Brown, pink and white noise, each with its own volume, or a folder of your own music. It can play only while you focus.
+
+<img src="docs/sound.png" width="420" alt="The sound menu open during a focus round, with brown noise playing at medium volume">
+
+### Your stats
+
+When you focus best, your longest run, what became of your thoughts, and how often you tried to open a blocked app. It's all worked out on your PC.
+
+<img src="docs/stats.png" width="640" alt="Your stats: thoughts parked, hours focused, a calendar of active days and the best hours to focus">
+
+### I feel off
+
+Something is wrong, but you can't say what. Press **Ctrl+Alt+H**, or right-click the cloud and pick **I feel off**.
+
+1. Pick what fits: your body, the feeling, what's pulling at you, what set it off.
+2. Breathe for 30 seconds, or skip it.
+3. Write down what's on your mind and pick one thing. The rest goes to your list.
+
+<img src="docs/feel-off.png" width="700" alt="The I feel off window with tags picked for body, feeling, pull and cause, and a one-line summary underneath">
+
+You get a small plan: look after your body first, then 5, 10 or 15 minutes of work. **Start** runs it. Later it asks if you feel better.
+
+<img src="docs/feel-plan.png" width="700" alt="A four-step plan ending in a 10-minute work block, with Do it anyway and Start buttons">
+
+These check-ins stay on your PC. This is a way to get unstuck, not medical care.
+
+### Water and eye breaks
+
+A small icon peeks out to remind you to rest your eyes every 20 minutes and drink water every 40. Clicks pass straight through it.
+
+<img src="docs/peek.png" width="165" alt="A small cup peeking out from behind the cloud with the words Sip of water?">
+
+### Android app
+
+The same notes on your phone: tabs, steps, stars, tags, deadlines, photos and reminders with an alarm. A floating bubble opens the list over any app. Hold it to add a thought. There's a focus timer too.
+
+**This is an early version (0.8).** It isn't on the Play Store, so you install it yourself. It needs Android 11 or newer.
+
+1. On your phone, open the [Android app download](https://github.com/gmiqbal/ParkThatThought/releases/download/android/Headroom.apk) (about 25 MB).
+2. Android asks you to allow installs from your browser. Allow it and open the file.
+3. Sign in with the same Google account you connected on the PC.
+
+It checks GitHub for its own updates. The calendar, app blocker and I feel off are on Windows only for now.
+
+### Sync through your Google Drive
+
+Pressing **Connect with Google** in **Settings > Calendar** turns on the calendar and note sync together. Your notes, tabs, settings and the photos on your notes (up to 20 MB each) are copied to a hidden app folder in **your own** Google Drive. That is how your phone and a second PC get them. The app can't see your other Drive files.
+
+The files on your PC stay the main copy, so everything works offline. Other attached files, camera check photos, music and thought history stay on each PC.
+
+**Google shows a "Google hasn't verified this app" page** when you sign in, because its review of Headroom isn't finished. To go on, click **Advanced**, then the **Go to** link. To stop syncing, press **Disconnect** in **Settings > Calendar**.
 
 ### Make it yours
 
-System, Light or Dark theme (System follows Windows). The white glossy thought cloud shows the time left on its outline; pick the ink cloud or the ensō (both follow the theme) or a coloured shape (circle, squircle and more) and its size. Settings also covers hotkeys, gestures, flags, opacity, check-ins, sounds and privacy. **Your stats** is a report of how you use it: a heatmap of your days, when you focus best, what became of your thoughts, your records and streaks, and how often you tried to open a blocked app (and which), counted on your PC only.
+Light, dark or follow Windows. Change the cloud's shape, style and size, and every hotkey.
 
-<img src="docs/settings-appearance.png" width="800" alt="Settings, Appearance page">
+<img src="docs/settings-appearance.png" width="640" alt="Appearance settings with light and dark themes, colors and cloud shapes">
+
+### An older video
+
+This two-minute intro was made when the app was called Park That Thought. The look has changed and the newer features aren't in it, but the idea is the same.
+
+https://github.com/user-attachments/assets/a64c7b7c-dccb-46dc-8da6-4e4af4c51c2d
+
+## Install
+
+1. **[Download the installer](https://github.com/gmiqbal/ParkThatThought/releases/latest/download/ParkThatThought-Setup.exe)** and open it.
+2. If Windows shows a blue box, **"Windows protected your PC"**, click **More info**, then **Run anyway**.
+3. The cloud appears on the right edge of your screen, and a short tour starts.
+
+You don't need admin rights or Python. It adds a Start menu entry and a desktop icon, and starts with Windows. If you can't find the cloud, double-click the desktop icon.
+
+**Why the blue box?** Windows shows it for apps that aren't signed with a paid yearly certificate, and this free app doesn't have one. You can check it yourself:
+
+- All of the app's code is in one file, [parking_lot.py](parking_lot.py).
+- The installer is built from this code and attached to each [release](https://github.com/gmiqbal/ParkThatThought/releases).
+- It installs only in your user folder and never asks for admin rights.
+
+If you'd rather not run it, [run it from source](#run-from-source).
 
 ## Keys and clicks
 
-| To | Do this |
-|---|---|
-| Park a thought | `Ctrl+Alt+P`, type, `Enter`. Or scribble the mouse up and down over the cloud. `Alt+R` while typing adds a reminder. |
-| See your list | Click the cloud, `Ctrl+Alt+L`, or scribble left and right over the cloud. |
-| Deal with a thought | **Done**, **Later** or **Let go**. Undo with `Ctrl+Z`. |
-| Start a focus round | **Focus** in the list. |
-| Park a file, image or link | Drag it onto the cloud, or `Ctrl+V` a screenshot in the quick note. |
-| Use a parked file | Drag it out of the note, or hover it and click copy. |
-| Give a note a deadline | Hover it and click the calendar: **Today**, **Tomorrow**, **Next week** or any day. It shows under the note, red once due. |
-| Break a note into steps | Hover it and click **+**; `Enter` adds the next step. `Alt+Right` / `Alt+Left`, or drag it by its dots, to make a note a step or take it out. |
-| Focus on today's few | Hover a note or step and click the star. The **Starred** tab after Inbox shows them from every list, with the notes above them; Done or edits there change the note itself. |
-| Copy a note into a message | Hover it and click the copy icon, or select it and press `Ctrl+C`. |
-| Block apps for a while | The no-entry button at the top of the full list (the time left counts down above it while blocking), or right-click the cloud > **Block apps**. Pick which ones in Settings > **App blocker**. Press and hold the cloud to unblock one for a few minutes. |
-| Get help | **?** in the list: how it works and the welcome tour. |
-| Settings, timer, nap, quit | Right-click the cloud. |
+You can change the hotkeys in **Settings > Controls**.
 
-Everything works from the keyboard.
+| Do this | What happens |
+|---|---|
+| **Ctrl+Alt+P** | Quick note |
+| **Ctrl+Alt+L**, or click the cloud | Open the list |
+| **Ctrl+Alt+C** | Open the calendar |
+| **Ctrl+Alt+H** | I feel off |
+| Scribble the mouse left and right | Open the list |
+| Drag something onto the cloud | Save it as a note |
+| Right-click the cloud | Everything else, settings included |
+| Press and hold the cloud | Open a blocked app for a few minutes |
+| **Alt+R** while typing a note | Add a reminder |
+| **Alt+Right** / **Alt+Left** on a step | Move it in or out |
+| `[[` in a note | Link to another note |
+| **Ctrl+Z** | Undo |
 
 ## Privacy
 
-- **Your notes stay on your PC**, in `%LOCALAPPDATA%\ParkThatThought\parking_lot_data`. No account, no server, no tracking. If you connect Google, a copy also goes to Headroom's hidden folder in your own Google Drive so your PCs stay in sync (it can't see any other file in your Drive).
-- **Hidden from screen share and screenshots** by default (Zoom, Teams, Meet, OBS, Snipping Tool). You can turn this off.
-- **App tracking during focus rounds** (on by default, turn it off in Settings > Focus & breaks) notes which app is in front so the end-of-round card can ask which ones distracted you. It never leaves your PC.
-- **The internet is used only for:** downloading, updates (**Restart / update**, and the automatic check unless you turn it off), and, if you turn them on, Google Calendar and note sync, phone alerts through ntfy.sh (timer messages only, never your notes) and, if you set up the phone app, sync of your open notes with your own Google account (Settings > Focus & breaks > Phone app link).
-- **Copy for AI** only copies text to your clipboard. You decide where to paste it.
+There are no ads and no tracking, and I don't run a server, so your notes never come to me. **Unless you connect Google, your notes stay on your PC.**
+
+This is what the app talks to, and when:
+
+| Service | What it gets | When |
+|---|---|---|
+| **GitHub** | A check for a newer version, and the download | Every few hours. You can turn it off |
+| **Google Calendar** | Requests to read your events, and the events you add, change or delete | Only if you connect Google |
+| **Google Drive** | A copy of your notes, tabs, settings and note photos, in a hidden app folder in your own Drive | Only if you connect Google |
+| **Open-Meteo** | The city you typed and its location | Only if you type a city |
+| **ntfy.sh** | "Break's over" and "Focus session done" messages, without your notes | Only if you turn on phone alerts |
+
+- **One exception for phone alerts.** If you also set up the optional phone page (a script in your own Google account), its reminders go through ntfy.sh with the note's title. Anyone who knows your ntfy topic name can read those messages, so keep the name private.
+- **Google sign-in** is stored encrypted for your Windows account. **Disconnect** removes it from the PC. Copies already in Drive stay there until you delete them in Google Drive's settings, under **Manage apps**.
+- **Calendar events** are kept in memory only and never written to disk.
+- **I feel off** check-ins and camera check photos never leave your PC.
+- **Screen shares and screenshots** don't show the app, unless you switch that off.
+
+Your data is in `%LOCALAPPDATA%\ParkThatThought\parking_lot_data`. More in the [privacy policy](https://gmiqbal.github.io/ParkThatThought/privacy.html).
 
 ## Updating
 
-It updates itself. Every few hours it checks GitHub, and when a new version is out it installs it while you're away from the keyboard and no focus round is running. Next time you look, the cloud says what changed. Turn it off in Settings > About > **Update automatically**.
-
-To update right now: right-click the cloud > **Restart / update** (also on the meeting bar's right-click menu). If there's a newer version, it downloads it, installs it quietly and starts again, in about a minute. No blue box, nothing to click.
-
-Downloading the installer again from this page and running it works too. Either way **your notes, settings and files stay**: they live in `%LOCALAPPDATA%\ParkThatThought\parking_lot_data`, which installing never touches. No setup again.
+The app checks for a new version every few hours. It installs it while you're away from the PC, never during a focus round. To update now, right-click the cloud and pick **Restart / update**. To turn this off, go to **Settings > About > Update automatically**.
 
 ## Uninstall
 
-Windows Settings > Apps > Installed apps > **Headroom** > Uninstall.
-
-Your notes stay in `%LOCALAPPDATA%\ParkThatThought\parking_lot_data`, in case you come back. To remove them too, press `Win+R`, type `%LOCALAPPDATA%\ParkThatThought`, press Enter, and delete that folder (copy `parking_lot_data` somewhere first if you want to keep it).
+Go to **Windows Settings > Apps > Installed apps > Headroom > Uninstall**. Your notes stay in case you come back. To delete them too, press **Win+R**, paste `%LOCALAPPDATA%\ParkThatThought`, press Enter and delete that folder.
 
 ## Questions
 
-**Is it free?** Yes. MIT license. If it helps you, you can [buy me a coffee](https://buymeacoffee.com/gmiqbal). Once you use it regularly, it may show your stats with a coffee ask; **Don't ask again** turns that off.
+**Is it really free?** Yes, all of it. It may ask once in a while if you'd like to buy me a coffee. Pick **Don't ask again** and it stops.
 
-**Mac or Linux?** Not supported yet. The core runs from source there, but screen-share hiding, focus handling and the quiet rules for check-ins are Windows only.
+**Do I need a Google account?** No. You only need one for the calendar, for sync and for the Android app.
 
-**Nothing appears after installing.** Open Headroom from the Start menu. If still nothing, look in `%LOCALAPPDATA%\ParkThatThought\parking_lot_data\error.log` and [open an issue](https://github.com/gmiqbal/ParkThatThought/issues) with what it says.
+**Does it work on a Mac or Linux?** Not properly. It runs from source, but some parts only work on Windows.
 
-**My antivirus flagged it.** Some antivirus apps guess about new, unsigned programs. It's a false alarm; you can check the code yourself. Please [open an issue](https://github.com/gmiqbal/ParkThatThought/issues) with the antivirus name so I can report it to them.
+**I installed it and nothing appears.** Double-click the desktop icon. If there's still no cloud, look for `error.log` in `%LOCALAPPDATA%\ParkThatThought\parking_lot_data` and [open an issue](https://github.com/gmiqbal/ParkThatThought/issues) with what it says.
 
-**A hotkey doesn't work.** Another app may use it. Right-click the cloud > Settings > Controls, and pick another.
+**My antivirus complains.** New unsigned apps sometimes set off false alarms. Please [open an issue](https://github.com/gmiqbal/ParkThatThought/issues) with the name of the antivirus and the message.
 
-**Why the name?** Headroom is room in your head: park the thought, let the calendar hold the times, keep distractions out, and there's space left to think.
+**A hotkey does nothing.** Another app is probably using it. Pick a different one in **Settings > Controls**.
+
+**Why do the files say ParkThatThought?** That was the app's name until version 1.7.3. Your notes and settings carried over.
 
 ## Run from source
 
-For developers, or Mac and Linux:
+You need Python and Git.
 
 ```
-git clone https://github.com/gmiqbal/ParkThatThought
+git clone https://github.com/gmiqbal/ParkThatThought.git
 cd ParkThatThought
 pip install -r requirements.txt
 python parking_lot.py
 ```
 
-In a git checkout, **Restart / update** only restarts. Use `git pull` to update. Notes are saved in `parking_lot_data/` next to the script.
-
-The whole app is one file, `parking_lot.py`, with two libraries: PySide6 (Qt) and pynput (global hotkeys and mouse gestures).
+Run `git pull` to update. Run this way, your notes are kept beside the script. It uses PySide6 for the windows and pynput for the hotkeys.
 
 ## Support
 
-I build Headroom in my spare time and keep it free. If it saves you some focus:
+If it helps you, a coffee or a star on this page helps me keep going. Bugs and ideas go in [issues](https://github.com/gmiqbal/ParkThatThought/issues).
 
-- [Buy me a coffee](https://buymeacoffee.com/gmiqbal).
-- Star the repo so more people find it.
-- [Report a bug or ask for a feature](https://github.com/gmiqbal/ParkThatThought/issues).
+[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/gmiqbal)
 
 ## License
 
-MIT. Made by G M Iqbal Mahmud.
+[MIT](LICENSE). Made by G M Iqbal Mahmud.
 
-The Windows app includes Qt for Python and pynput (LGPL v3) and FFmpeg (LGPL 2.1 or later). Their notices and licenses are in the install folder: Settings > About > Open source parts > View.
+The installer includes Qt for Python and pynput (LGPL v3) and FFmpeg (LGPL 2.1 or later). The full texts are in **Settings > About > Open source parts > View**.

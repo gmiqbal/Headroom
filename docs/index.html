@@ -3,24 +3,160 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Headroom</title>
-<meta name="description" content="A tiny floating cloud for Windows that catches stray thoughts while you work.">
+<meta name="color-scheme" content="light dark">
+<title>Headroom: a floating cloud that catches stray thoughts</title>
+<meta name="description" content="Headroom is a free, open source Windows app that catches stray thoughts while you work. Notes, focus timer, Google Calendar and reminders, with an early Android app.">
 <style>
-  body { font: 17px/1.6 system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 32px 16px; color: #1d1d1f; background: #fff; }
-  img { max-width: 100%; height: auto; border-radius: 8px; }
-  a { color: #2b6cb0; }
-  footer { margin-top: 48px; font-size: 14px; color: #666; }
-  @media (prefers-color-scheme: dark) { body { color: #e6e6e6; background: #161618; } a { color: #7fb3f0; } footer { color: #999; } }
+:root { --bg:#efebe2; --card:#f9f6ef; --line:#ddd6c8; --text:#24262a; --dim:#5b574f; --accent:#9e2f22; --on:#fff; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#17181b; --card:#212327; --line:#35383e; --text:#eceae5; --dim:#b0ada6; --accent:#f0a396; --on:#2a0f0b; }
+}
+* { box-sizing:border-box; }
+html { scroll-behavior:smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior:auto; } }
+body { margin:0; background:var(--bg); color:var(--text); font:17px/1.6 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif; }
+.wrap { max-width:1060px; margin:0 auto; padding:0 22px; }
+h1,h2,h3 { font-family:Georgia,"Times New Roman",serif; font-weight:600; line-height:1.2; text-wrap:balance; margin:0; }
+h1 { font-size:clamp(2.1rem,6vw,3.5rem); letter-spacing:-.02em; }
+h2 { font-size:clamp(1.6rem,4vw,2.2rem); margin-bottom:12px; }
+h3 { font-size:1.2rem; margin-bottom:6px; }
+p { margin:0 0 14px; max-width:66ch; }
+a { color:var(--accent); text-underline-offset:3px; }
+a:focus-visible { outline:3px solid var(--accent); outline-offset:3px; border-radius:4px; }
+img { display:block; max-width:100%; height:auto; border-radius:12px; }
+header { display:flex; flex-wrap:wrap; gap:6px 22px; align-items:center; padding:18px 0; }
+header .name { display:flex; gap:10px; align-items:center; font:600 1.2rem Georgia,serif; margin-right:auto; }
+.hero { padding:44px 0 20px; }
+.hero p.lead { font-size:1.2rem; color:var(--dim); margin:18px 0 26px; max-width:56ch; }
+.buttons { display:flex; flex-wrap:wrap; gap:12px; margin-bottom:12px; }
+.btn { display:inline-block; padding:13px 22px; border-radius:12px; border:1.5px solid var(--accent); font-weight:600; text-decoration:none; }
+.btn.main { background:var(--accent); color:var(--on); }
+.small { font-size:.93rem; color:var(--dim); }
+.hero img { margin:30px auto 0; }
+section { padding:46px 0; border-top:1px solid var(--line); }
+.two { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:34px; align-items:center; margin-top:34px; }
+.two > * { min-width:0; }
+.two img { margin:0 auto; }
+.two p:last-child { margin-bottom:0; }
+.jobs { display:grid; grid-template-columns:repeat(auto-fit,minmax(270px,1fr)); gap:26px 34px; margin-top:26px; }
+.jobs p { margin:0; color:var(--dim); }
+.google { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:28px; }
+ul,ol { padding-left:22px; margin:0 0 14px; max-width:66ch; }
+li { margin-bottom:7px; }
+footer { border-top:1px solid var(--line); padding:26px 0 44px; color:var(--dim); font-size:.95rem; }
+@media (max-width:760px) {
+  .two { grid-template-columns:minmax(0,1fr); gap:18px; }
+  .two img { order:2; }
+  .hero { padding-top:24px; }
+  .google { padding:20px; }
+}
 </style>
 </head>
 <body>
-<h1>Headroom</h1>
-<p><strong>A tiny floating cloud for Windows that catches stray thoughts while you work, so you can stay focused.</strong></p>
-<p>You're in the middle of something and a thought pops up. Instead of switching apps, you park it in two seconds and keep going. At your next break, every thought gets one of three exits: done, later, or let go.</p>
-<p>It also shows your next meetings from Google Calendar on a small bar above the taskbar, runs focus rounds, and reminds you to drink water and rest your eyes.</p>
-<p><img src="list.png" alt="The list in dark and light mode, with a focus round running"></p>
-<p><a href="https://github.com/gmiqbal/ParkThatThought/releases/latest/download/ParkThatThought-Setup.exe">Download for Windows</a> · <a href="https://github.com/gmiqbal/ParkThatThought">Source code and full guide</a> · <a href="privacy.html">Privacy policy</a></p>
-<p>Free and open source. No account, no ads, and your notes stay on your PC.</p>
+<div class="wrap">
+
+<header>
+  <span class="name">
+    <svg width="34" height="24" viewBox="0 0 34 24" aria-hidden="true"><path d="M9 21.5a6.5 6.5 0 0 1-.8-12.9A9 9 0 0 1 25.4 8 6.8 6.8 0 0 1 25 21.5Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>
+    Headroom
+  </span>
+  <a href="#features">Features</a>
+  <a href="#google">Google access</a>
+  <a href="privacy.html">Privacy policy</a>
+  <a href="https://github.com/gmiqbal/ParkThatThought">Source code</a>
+</header>
+
+<main>
+<div class="hero">
+  <h1>Catch the thought. Keep your focus.</h1>
+  <p class="lead">Headroom is a small floating cloud for Windows. When a stray thought shows up while you work, press a hotkey, type it and press Enter. It waits for you until the break.</p>
+  <div class="buttons">
+    <a class="btn main" href="https://github.com/gmiqbal/ParkThatThought/releases/latest/download/ParkThatThought-Setup.exe">Download for Windows</a>
+    <a class="btn" href="https://github.com/gmiqbal/ParkThatThought/releases/download/android/Headroom.apk">Get the Android app (early)</a>
+  </div>
+  <p class="small">Free and open source. Windows 10 or 11, about 40 MB. No sign-up: connecting Google is optional.</p>
+  <img src="list.png" width="860" alt="The Headroom list in dark and light, side by side, with tagged notes, steps, deadlines and a focus round running">
+</div>
+
+<section id="features">
+  <h2>What it does</h2>
+  <div class="jobs">
+    <div><h3>Catch thoughts</h3><p>A quick note from any app. A list with steps, stars, deadlines and links. Drop in files, screenshots and text.</p></div>
+    <div><h3>Plan the day</h3><p>Your Google Calendar in a three-day view with the weather, the next meeting on screen, and reminders.</p></div>
+    <div><h3>Protect focus</h3><p>A timer that runs around the cloud, an app blocker, check-ins, background noise and your own stats.</p></div>
+    <div><h3>Look after yourself</h3><p>&ldquo;I feel off&rdquo; for when something is wrong and you can&rsquo;t name it, plus water and eye breaks.</p></div>
+    <div><h3>On your phone</h3><p>An early Android app with the same notes, synced through your own Google Drive.</p></div>
+  </div>
+
+  <div class="two">
+    <div><h3>Two seconds, then back to work</h3><p>Press Ctrl+Alt+P in any app, type and press Enter. The box never shows your other notes, and the cloud shows only a number, so it&rsquo;s safe in a shared office.</p></div>
+    <img src="quick-note.png" width="480" alt="The quick note box with a thought typed in and the urgent tag picked">
+  </div>
+  <div class="two">
+    <div><h3>Break it into steps</h3><p>Turn a vague note into small steps, up to three levels deep. Star what matters today, set a deadline, or start a focus round on one note.</p></div>
+    <img src="steps.png" width="420" alt="A note called Conference talk split into steps, some done, with deadlines and a focus round running on one step">
+  </div>
+  <div class="two">
+    <div><h3>Three days at a glance</h3><p>See your Google Calendar with rain, sun and temperature by the hour. Click + to add an event, drag to move one, click to edit it.</p></div>
+    <img src="calendar-bar.png" width="690" alt="Three days of events side by side with the weather and the meeting bar">
+  </div>
+  <div class="two">
+    <div><h3>Never late to a call</h3><p>The next meeting counts down on the taskbar or in a pill under the cloud. A Join button shows up 10 minutes before.</p></div>
+    <img src="meeting-pill.png" width="146" alt="A small pill under the cloud: in 8 minutes, 11:00 AM, with a Join button">
+  </div>
+  <div class="two">
+    <div><h3>Time you can see</h3><p>During a focus round, the cloud&rsquo;s outline runs down with the time. Block the apps that pull you away while it runs.</p></div>
+    <img src="focus-round.png" width="484" alt="A 25-minute focus round starting: a card asks what you are working on, and the cloud counts down inside a glowing ring">
+  </div>
+  <div class="two">
+    <div><h3>When you feel off</h3><p>Press Ctrl+Alt+H. Pick what your body and mood are doing, breathe for 30 seconds, and get a small plan: look after your body first, then a short block of work. These check-ins stay on your PC.</p></div>
+    <img src="feel-off.png" width="700" alt="The I feel off window with tags picked for body, feeling, pull and cause, and a one-line summary underneath">
+  </div>
+  <div class="two">
+    <div><h3>See what works for you</h3><p>When you focus best, your longest run and what became of your thoughts, all worked out on your PC.</p></div>
+    <img src="stats.png" width="640" alt="Your stats: thoughts parked, hours focused, a calendar of active days and the best hours to focus">
+  </div>
+  <p style="margin-top:34px">There&rsquo;s more in the <a href="https://github.com/gmiqbal/ParkThatThought#the-tour">full tour</a>.</p>
+</section>
+
+<section id="google">
+  <div class="google">
+    <h2>How Headroom uses your Google account</h2>
+    <p>Connecting Google is optional. The Windows app works without it. If you connect, Headroom uses two Google services:</p>
+    <ul>
+      <li><strong>Google Calendar</strong>, to show your events in the three-day view and the meeting bar, and to add, edit, move or delete an event when you do that in the app. It reads your list of calendars so you can pick which ones to show.</li>
+      <li><strong>Google Drive</strong>, to keep your own notes the same on your PC and phone. Headroom saves your notes, tabs, settings and note photos in a hidden app folder in your Drive. It can only open that folder and can&rsquo;t see your other Drive files.</li>
+    </ul>
+    <p>It also reads your email address, to show which account is connected. The Android app asks only for the hidden Drive folder.</p>
+    <p>Your data goes straight between your device and Google. The developer has no server and never receives it. It isn&rsquo;t sold or used for ads. Press Disconnect in Settings &gt; Calendar to stop at any time.</p>
+    <p><a href="privacy.html"><strong>Read the privacy policy</strong></a></p>
+  </div>
+</section>
+
+<section id="install">
+  <h2>Install</h2>
+  <div class="jobs">
+    <div>
+      <h3>Windows 10 or 11</h3>
+      <ol>
+        <li><a href="https://github.com/gmiqbal/ParkThatThought/releases/latest/download/ParkThatThought-Setup.exe">Download the installer</a> and open it.</li>
+        <li>If Windows shows a blue box, click More info, then Run anyway. It appears because this free app isn&rsquo;t signed with a paid certificate.</li>
+        <li>The cloud appears on the right edge of your screen.</li>
+      </ol>
+    </div>
+    <div>
+      <h3>Android 11 or newer</h3>
+      <ol>
+        <li><a href="https://github.com/gmiqbal/ParkThatThought/releases/download/android/Headroom.apk">Download the app</a> on your phone. It&rsquo;s an early version (0.8) and isn&rsquo;t on the Play Store.</li>
+        <li>Allow installs from your browser when Android asks, then open the file.</li>
+        <li>Sign in with the Google account you connected on the PC.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+</main>
+
 <footer>Made by G M Iqbal Mahmud · <a href="mailto:gmiqbalm@gmail.com">gmiqbalm@gmail.com</a></footer>
+</div>
 </body>
 </html>

@@ -14,30 +14,75 @@
 </head>
 <body>
 <h1>Privacy Policy</h1>
-<p>Headroom ("the app", formerly Park That Thought) is a free, open source Windows app made by G M Iqbal Mahmud. Last updated: 8 November 2026.</p>
+<p>Headroom ("the app", formerly Park That Thought) is a free, open source app for Windows, with an early version for Android. It is made by G M Iqbal Mahmud. Last updated: 22 December 2026.</p>
 
 <h2>The short version</h2>
-<p>Everything the app does happens on your PC. There is no server and no account. The developer never receives your notes, your calendar or any other data.</p>
+<ul>
+<li>Your notes are saved on your own device. Headroom has no server, no account of its own, no ads and no tracking.</li>
+<li>Connecting Google is optional. If you connect it, the app shows and changes your Google Calendar events when you ask it to, and keeps your notes in sync through a private app folder in your own Google Drive.</li>
+<li>The developer never receives your notes, your calendar or your Google sign-in. Your data is never sold.</li>
+</ul>
 
 <h2>Your notes</h2>
-<p>Your notes, lists and settings are saved only in the app's data folder on your PC. They are not uploaded anywhere.</p>
+<p>On Windows, notes, tabs, settings, attachments and history are files in the app's data folder on your PC. Settings, Privacy &amp; data shows where that folder is. The app also keeps up to 14 daily backups there, and one rescue copy in your Windows user folder. On Android, notes are kept in the app's private storage.</p>
+<p>If you do not connect Google, your notes are not uploaded to Google. If you do connect it, they sync as described under "Google Drive" below.</p>
 
-<h2>Google Calendar (optional)</h2>
-<p>If you choose "Connect with Google", the app asks Google for permission to:</p>
+<h2>What the app gets from Google, and why</h2>
+<p>You choose this by clicking "Connect with Google" on Windows or "Connect" on Android. Google then shows you a page that lists what the app asks for.</p>
+
+<h3>Google Calendar (Windows only)</h3>
 <ul>
-  <li><strong>See your list of calendars</strong> (names and colors), so you can pick which ones to show.</li>
-  <li><strong>See and add events</strong> in your calendars, so the app can show your upcoming meetings (title, time, location, description and meeting link) and add an event you type into the app.</li>
-  <li><strong>See your email address</strong>, so the app can show which Google account is connected.</li>
-  <li><strong>Keep a private app folder in your Google Drive</strong>, used only to copy your own notes between your computers (and the phone app, if you use it). The app cannot see any other file in your Drive.</li>
+<li><b>Your calendar events.</b> The app reads event names, times, places, descriptions, meeting links, colors, reminders and your reply to an invitation to show your day, count down to your next meeting and remind you. When you ask it to, it also adds, renames, moves, recolors, edits and deletes events. It changes an event only when you do so in the app.</li>
+<li><b>Your list of calendars.</b> The app reads calendar names, colors and your access level, so you can choose which calendars to show and which one a new event goes in.</li>
+<li><b>Calendar details.</b> The app reads the event label colors set on a calendar, so events have the same colors as in Google Calendar.</li>
 </ul>
-<p>The app talks to Google directly from your PC. Events are kept in memory while the app runs and are not saved to disk. The sign-in token is saved on your PC, encrypted with Windows so that only your Windows account can read it.</p>
-<p>The app does not sell, share or transfer your Google data to anyone, does not use it for ads, and does not use it to train AI models. Headroom's use of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
 
-<h2>Stopping access</h2>
-<p>In the app, open Settings, Calendar and click Disconnect. This deletes the saved token from your PC. You can also remove the app's access at any time at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
+<h3>Google Drive (Windows and Android)</h3>
+<ul>
+<li><b>The app's own hidden folder.</b> The app saves a copy of your notes, tabs and synced settings, and the photos attached to notes (up to 20 MB each), in a private app folder in your Google Drive. It uses that copy to keep your devices the same. This sync is on whenever Google is connected. The app cannot see any other file in your Drive.</li>
+</ul>
 
-<h2>Updates</h2>
-<p>The app checks GitHub for a newer version. That request includes no personal data.</p>
+<h3>Your email address (Windows only)</h3>
+<ul>
+<li>The app shows it in Settings, so you know which Google account is connected. It is not used for anything else.</li>
+</ul>
+
+<h2>Where Google data is kept, and for how long</h2>
+<ul>
+<li><b>Calendar events</b> are held in memory while the app runs and are gone when it closes. If you turn on a countdown for one event, the app saves that event's ID and start time. It also saves your choice of calendars, and a scrambled code for each repeating event you hide.</li>
+<li><b>Your Google sign-in and email address (Windows)</b> are saved on your PC until you disconnect. The sign-in is encrypted with Windows' own data protection, tied to your Windows user account. It is not included in the Drive copy.</li>
+<li><b>Your Google sign-in (Android)</b> is handled by Google Play services. The app does not save it.</li>
+<li><b>The Drive copy</b> stays in your Google Drive until you delete it. A photo can stay there after you delete its note.</li>
+</ul>
+<p>All traffic between the app and Google is encrypted (HTTPS).</p>
+
+<h2>Sharing, and how Google data is used</h2>
+<p>The app talks to Google directly from your device. Data from Google is not sent to the developer or to any other company. It is not sold, not used for ads, and not used to train AI models. If you add or change an event on a shared calendar or with guests, the other people on it can see that change in Google Calendar, as usual.</p>
+<p>Headroom's use of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
+<h2>Disconnecting and deleting your data</h2>
+<ol>
+<li><b>Disconnect each PC.</b> Open Settings, Calendar and click Disconnect. This removes the saved sign-in and email address from the app's settings and clears the events it was showing. Sync stops on that PC. Older daily backups can still hold the encrypted sign-in until newer backups replace them.</li>
+<li><b>Remove access at Google.</b> Go to <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>, choose Headroom and remove its access. This makes any saved sign-in useless. It is also the way to disconnect the Android app.</li>
+<li><b>Delete the Drive copy.</b> Do this after steps 1 and 2, or a connected device will upload it again. On a computer, open drive.google.com, then Settings, then Manage apps. Next to Headroom, open Options and choose to delete its hidden app data, or disconnect it from Drive.</li>
+<li><b>Delete the notes on your device.</b> On Windows, close the app and delete its data folder. A note you delete inside the app is kept in that folder's trash, so you can get it back. The rescue copy is in the folder ParkingLotRescue inside %LOCALAPPDATA%. On Android, uninstall the app or clear its storage.</li>
+</ol>
+<p>Disconnecting does not delete events from your Google Calendar or notes from your device. If you need help deleting something, write to the address below.</p>
+
+<h2>Camera and microphone (Windows only)</h2>
+<p>The camera and microphone are on only while the camera check window is open. Photos you take there are saved on your PC and are not uploaded or synced. The short microphone test is kept in memory and is never saved.</p>
+
+<h2>Other services the app contacts</h2>
+<ul>
+<li><b>GitHub</b>, to look for and download new versions. The request includes no notes and no Google data. On Windows you can turn automatic updates off in Settings.</li>
+<li><b>Open-Meteo</b> (Windows, optional), for the weather in the calendar. The app sends the city name you type and that city's coordinates. It does not read your location. If you type no city, nothing is sent.</li>
+<li><b>ntfy.sh</b> (Windows, optional), for alerts on your phone. It is off until you set it up. The app sends short messages such as "Break's over" and how long a focus session was. Anyone who knows your ntfy topic name can read them, so choose one that is hard to guess.</li>
+<li><b>Your own phone page</b> (optional), a Google Apps Script page that you set up in your own Google account. If you do, the app sends it your open notes and your ntfy topic, and it sends the titles of notes that are due to ntfy.sh as reminders.</li>
+</ul>
+<p>As with any website, these services can see your internet address when the app contacts them. No Google Calendar data is sent to any of them.</p>
+
+<h2>Changes</h2>
+<p>If this policy changes, the new version is posted on this page with a new date. If the app starts to use Google data in a new way, this page will say so before that version is released.</p>
 
 <h2>Contact</h2>
 <p>Questions: <a href="mailto:gmiqbalm@gmail.com">gmiqbalm@gmail.com</a></p>

@@ -26,8 +26,10 @@ Nothing is ever hard-deleted: cleared tasks and removed files go to ./parking_lo
 """
 import array
 import csv
+import difflib
 import base64
 from calendar import monthrange
+import functools
 import hashlib
 import html
 import http.server
@@ -64,10 +66,12 @@ from PySide6.QtGui import QActionGroup, QBrush, QConicalGradient, QLinearGradien
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QAbstractButton, QGraphicsOpacityEffect, QPlainTextEdit, QSizePolicy, QTextEdit
 from PySide6.QtCore import QPropertyAnimation, QDate, QDateTime, QTime, QTimeZone, QLineF
+from PySide6.QtWidgets import QRadioButton
 from PySide6.QtWidgets import QButtonGroup, QCalendarWidget, QDateEdit, QDateTimeEdit, QTimeEdit, QSlider, QStackedWidget
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QCursor, QFontMetrics, QPalette, QTextCharFormat
-from PySide6.QtWidgets import QBoxLayout, QComboBox, QListWidget, QListWidgetItem, QSplitter
+from PySide6.QtWidgets import QBoxLayout, QComboBox, QCompleter, QListWidget, QListWidgetItem, QSplitter
+from PySide6.QtCore import QStringListModel
 from PySide6.QtWidgets import QFileDialog
 from PySide6.QtWidgets import QColorDialog
 from PySide6.QtWidgets import QSpinBox, QProgressBar, QWidgetAction
@@ -88,8 +92,17 @@ APP_NAME = "Headroom"   # display name only; files, folders and IDs keep the old
 OLD_APP_NAME = "Park That Thought"   # keep: 1.7.2 and older only take an update that contains this line
 APP_TAGLINE = "Capture thoughts, plan your day, block distractions."
 APP_FEATURES = "Quick notes \u00B7 Tasks \u00B7 Calendar \u00B7 Meeting bar \u00B7 Focus timer \u00B7 App blocker \u00B7 Drop shelf \u00B7 Daily snap \u00B7 Check-ins"
-APP_VERSION = "1.8.1"
+APP_VERSION = "1.9"
 CHANGELOG = (   # Settings > About > Update log, newest first; the top one is APP_VERSION. (version, date, title, lines)
+    ("1.9", "22 Dec 2026", "For when you feel off", ("I feel off (Ctrl+Alt+H): pick what fits, breathe for 30 seconds and get a small plan. It stays on this PC.",
+                           "Weather in the three-day view: type your city in Settings > Calendar, then hover an hour.",
+                           "Your next meeting as a pill under the cloud (Settings > Calendar > Meeting bar > Placement).",
+                           "Shorthands: give a note a short key like dd, then dd.write email adds a step under it.",
+                           "Type [[ in a note to link to another note. Press Enter in a note's title to add a step.",
+                           "Photos on your notes sync through your own Google Drive.",
+                           "Calendar: up to five reminders on an event, Free events shown, faster loading. One failing calendar no longer stops the rest.",
+                           "Long dropdowns can be searched, and scrolling no longer changes them.",
+                           "Settings > Privacy & data links to the privacy policy.")),
     ("1.8.1", "8 Nov 2026", "Star what matters today", ("Click the star in a note's or step's pill: a Starred tab after Inbox shows them from every list, with the notes above them. Done or edits there change the note itself.",
                            "Connect Google and your notes, tabs and settings sync between your PCs through Headroom's hidden Drive folder.",
                            "The ▶ in a note's pill starts a focus round on it; the note counts its rounds and time.",
@@ -163,6 +176,7 @@ UPDATE_URL = "https://raw.githubusercontent.com/gmiqbal/ParkThatThought/main/par
 LATEST_API = "https://api.github.com/repos/gmiqbal/ParkThatThought/releases/latest"   # the exe's Restart / update
 SETUP_NAME = "ParkThatThought-Setup.exe"   # the installer attached to each GitHub release
 SETUP_PATH = Path(os.environ.get("TEMP", str(APP_DIR))) / SETUP_NAME   # a newer one lands here
+PRIVACY_URL = "https://gmiqbal.github.io/ParkThatThought/privacy.html"   # Settings: Privacy & data, Google Calendar
 COFFEE_URL = "https://buymeacoffee.com/gmiqbal"   # About > Buy me a coffee
 RESCUE_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "ParkingLotRescue"
 RESCUE_FILE = RESCUE_DIR / "tasks.rescue.json"
@@ -196,6 +210,11 @@ SCRIBBLE_MAX_TILT = 0.84      # sideways drift allowed per stroke (0.84 = about 
 # Default global hotkeys (change them any time: right-click the circle > Hotkeys...).
 DEFAULT_HOTKEY_QUICK = "Ctrl+Alt+P"   # private one-line quick note
 DEFAULT_HOTKEY_PANEL = "Ctrl+Alt+L"   # full list
+DEFAULT_HOTKEY_FEEL = "Ctrl+Alt+H"    # I feel off (H for help)
+DEFAULT_HOTKEY_CALENDAR = "Ctrl+Alt+C"   # full calendar
+HOTKEY_ROWS = (("hotkey_quick", "Quick note", DEFAULT_HOTKEY_QUICK), ("hotkey_panel", "Full list", DEFAULT_HOTKEY_PANEL),
+               ("hotkey_feel", "I feel off", DEFAULT_HOTKEY_FEEL),
+               ("hotkey_calendar", "Full calendar", DEFAULT_HOTKEY_CALENDAR))
 DEFAULT_FOCUS_MIN = 25
 DEFAULT_BREAK_MIN = 5
 DEFAULT_NAP_PRESETS = [15, 18, 23]
@@ -214,7 +233,7 @@ def meeting_bar_minimum(settings):
 
 def meeting_bar_placement(settings):
     value = settings.get("meeting_bar_placement")
-    return value if value in ("taskbar", "floating") else ("taskbar" if IS_WIN else "floating")
+    return value if value in ("taskbar", "floating", "cloud") else ("taskbar" if IS_WIN else "floating")
 
 
 def meeting_bar_taskbar_strip(screen):
@@ -279,6 +298,7 @@ def nap_presets(settings):
         return list(DEFAULT_NAP_PRESETS)
 NTFY_SERVER = "https://ntfy.sh"   # free push notifications to your phone (ntfy app), no account
 FOCUS_LOG = DATA_DIR / "focus_log.jsonl"
+FEEL_LOG = DATA_DIR / "feel_log.jsonl"     # I feel off check-ins, one JSON line each; stays on this PC
 THOUGHT_LOG = DATA_DIR / "thought_log.jsonl"   # append-only history of every thought, never pruned
 EXPORT_DIR = DATA_DIR / "exports"
 AI_NOTES = DATA_DIR / "ai_analyses.jsonl"   # AI analyses you saved back, fed into the next export
@@ -1002,7 +1022,7 @@ class PresenceGuard(QObject):
                 if ghost:
                     bar_decision = "show"
                 bar.set_fullscreen_suppressed(bar_decision == "hide")
-                if bar_decision != "hide" and bar.wants_visible():
+                if bar_decision != "hide" and bar.wants_visible() and not bar.compact():
                     if not bar.isVisible():
                         bar.update_meeting()
                     bh = wt.HWND(int(bar.winId()))
@@ -1052,18 +1072,37 @@ def qt_to_pynput(seq):
     return "+".join(out)
 
 
+def hotkey_listener(mapping):
+    """pynput's GlobalHotKeys drops keys another program sends (Margin's touchpad corners, AutoHotkey, macro
+    keys); this one takes them too, so a combo fires the same whether typed or sent."""
+    from pynput import keyboard
+
+    class Listener(keyboard.GlobalHotKeys):
+        def _on_press(self, key, injected=False):
+            for hotkey in self._hotkeys:
+                hotkey.press(self.canonical(key))
+
+        def _on_release(self, key, injected=False):
+            for hotkey in self._hotkeys:
+                hotkey.release(self.canonical(key))
+    return Listener(mapping)
+
+
 class HotkeyManager(QObject):
     quick = Signal()
     panel = Signal()
+    feel = Signal()
+    calendar = Signal()
 
     def __init__(self):
         super().__init__()
         self.h = None
 
-    def apply(self, quick_seq, panel_seq):
+    def apply(self, quick_seq, panel_seq, feel_seq="", calendar_seq=""):
         self.stop()
         mapping = {}
-        for seq, sig in ((quick_seq, self.quick), (panel_seq, self.panel)):
+        for seq, sig in ((quick_seq, self.quick), (panel_seq, self.panel), (feel_seq, self.feel),
+                         (calendar_seq, self.calendar)):
             combo = qt_to_pynput(seq)
             if combo and combo not in mapping:
                 mapping[combo] = sig.emit
@@ -1072,8 +1111,7 @@ class HotkeyManager(QObject):
         if not mapping:
             return
         try:
-            from pynput import keyboard
-            self.h = keyboard.GlobalHotKeys(mapping)
+            self.h = hotkey_listener(mapping)
             self.h.daemon = True
             self.h.start()
         except Exception as e:
@@ -1249,6 +1287,8 @@ def full_style():
 
 
 INBOX_SOURCES = {"private_note", "private_note_paste", "private_note_drop", "circle_drop", "phone"}  # land in the first tab
+MAX_STEP_DEPTH = 2         # a note, its steps, their steps: three levels
+SHORTHAND_RE = re.compile(r"\s*(\w+)\s*[.:]\s*(\S.*)", re.S)   # "dd.write email", "DD: write email"
 FLAG_HINT_DELAY_MS = 350   # quick enough to feel instant when you want it, slow enough not to flicker past
 
 
@@ -2149,10 +2189,16 @@ class Store:
             ctx = self.context_fn()
         except Exception:
             ctx = {"in_focus": False}
+        title, home = (title, None) if source == "step" else self.shorthand(title)
         t = {"id": uuid.uuid4().hex[:10], "title": title, "desc": "", "urge": False, "done": False,
              "created": datetime.now().isoformat(timespec="seconds"), "attachments": [],
              "source": source, "focus": ctx}
-        (self.inbox() if source in INBOX_SOURCES else self.current())["tasks"].insert(0, t)
+        if home is not None:                     # a shorthand: the last step under that note, in its tab
+            t["parent"] = home["id"]
+            ts = self.list_of(home)["tasks"]
+            ts.insert(ts.index(self.subtree(home, ts)[-1]) + 1, t)
+        else:
+            (self.inbox() if source in INBOX_SOURCES else self.current())["tasks"].insert(0, t)
         self.save()
         if log:
             self.log_captured(t)
@@ -2160,6 +2206,28 @@ class Store:
 
     def all_tasks(self):
         return (t for group in self.lists for t in group["tasks"])
+
+    def shorthand(self, title):
+        """'dd.write email', dd set to a note in Settings > Controls: ('write email', that note). No such shorthand,
+        or its note is gone, done or already three levels deep: (title, None), so it lands as typed."""
+        m = SHORTHAND_RE.match(title or "")
+        if not m:
+            return title, None
+        key = m.group(1).lower()
+        to = next((s.get("to") for s in self.settings.get("shorthands", []) if s.get("key") == key), None)
+        home = next((x for x in self.all_tasks() if x["id"] == to), None) if to else None
+        if home is None or home["done"] or self.depth(home) >= MAX_STEP_DEPTH:
+            return title, None
+        return m.group(2).strip(), home
+
+    def set_shorthand(self, key, t):
+        """One shorthand per note and per key: this note's old one goes, and the key moves here. key '' clears."""
+        rules = [s for s in self.settings.get("shorthands", []) if s.get("to") != t["id"] and s.get("key") != key]
+        self.settings["shorthands"] = rules + ([{"key": key, "to": t["id"]}] if key else [])
+        self.save()
+
+    def shorthand_of(self, t):
+        return next((s["key"] for s in self.settings.get("shorthands", []) if s.get("to") == t["id"] and s.get("key")), "")
 
     # ---- thought log (for finding patterns later)
     def list_of(self, t):
@@ -4590,6 +4658,48 @@ def drive_fetch(token):
     return files[0]["id"], drive_request(f"{DRIVE_API}/{files[0]['id']}?alt=media", token)
 
 
+def photo_keys(tasks):
+    """{Drive name: local file} for each photo saved on a note: "att/<note id>/<file name>", as the tablet names them."""
+    out = {}
+    for t in tasks:
+        for a in t.get("attachments", []):
+            p = Path(a.get("path", ""))
+            if a.get("kind") == "image" and not a.get("linked") and not p.is_absolute() and len(p.parts) >= 2:
+                out[f"att/{p.parts[-2]}/{p.parts[-1]}"] = DATA_DIR / p
+    return out
+
+
+def drive_photos(token, photos, limit=20_000_000):
+    """Upload the photos Drive lacks, download the ones this PC lacks. A photo is never changed once saved, so its
+    name is enough; a deleted note's photos stay in Drive (ponytail: no cleanup, add one if the folder grows big)."""
+    if not photos:
+        return
+    have, page = {}, ""
+    while True:
+        query = urllib.parse.urlencode({"spaces": "appDataFolder", "q": "name contains 'att/' and trashed = false",
+                                        "fields": "nextPageToken,files(id,name)", "pageSize": 1000,
+                                        **({"pageToken": page} if page else {})})
+        r = drive_request(f"{DRIVE_API}?{query}", token)
+        have.update((f["name"], f["id"]) for f in r.get("files", []))
+        if not (page := r.get("nextPageToken")):
+            break
+    for name, path in photos.items():
+        if name in have and not path.exists():
+            req = urllib.request.Request(f"{DRIVE_API}/{have[name]}?alt=media", headers={"Authorization": "Bearer " + token})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                data = r.read()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.with_suffix(path.suffix + ".part").write_bytes(data)
+            path.with_suffix(path.suffix + ".part").replace(path)
+        elif name not in have and path.is_file() and path.stat().st_size <= limit:
+            sep = "headroom" + secrets.token_hex(8)
+            meta = json.dumps({"name": name, "parents": ["appDataFolder"]})
+            head = (f"--{sep}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n"
+                    f"--{sep}\r\nContent-Type: application/octet-stream\r\n\r\n")
+            body = head.encode() + path.read_bytes() + f"\r\n--{sep}--".encode()
+            drive_request(f"{DRIVE_UPLOAD}?uploadType=multipart", token, body, "POST", f"multipart/related; boundary={sep}")
+
+
 def drive_put(token, file_id, text):
     """Replace tasks.json in the app folder, or create it there. Returns its file id."""
     body = text.encode("utf-8")
@@ -4605,11 +4715,12 @@ def drive_put(token, file_id, text):
 
 class DriveSync(QObject):
     """Your notes on every PC signed in to the same Google account. A copy of tasks.json lives in the app's hidden
-    Drive folder; on launch, every 2 minutes and soon after an edit: download it, merge (sync_merge), apply here,
+    Drive folder; on launch, every 30 seconds and soon after an edit: download it, merge (sync_merge), apply here,
     upload the result if it differs. The files on this PC stay the real ones, so it all works offline.
-    Attachments, Mirror photos, music and the thought history stay on each PC."""
-    EVERY_MS = 120000
-    AFTER_EDIT_MS = 15000
+    Photos on notes go to the same folder (drive_photos); other files, Mirror photos, music and the thought
+    history stay on each PC."""
+    EVERY_MS = 30000
+    AFTER_EDIT_MS = 5000
 
     def __init__(self, store, on_change=None, parent=None):
         super().__init__(parent)
@@ -4649,9 +4760,16 @@ class DriveSync(QObject):
         if not auth or self._thread is not None:
             return
 
+        photos = photo_keys(self.store.all_tasks())   # read here: the thread must not walk notes being edited
+
         def fetch():
             token = calendar_access(auth)
-            return (token, *drive_fetch(token))
+            got = drive_fetch(token)
+            try:
+                drive_photos(token, photos)
+            except Exception as e:                       # photos never block the notes
+                log_error(f"drive photos: {e}")
+            return (token, *got)
         self._run("fetch", fetch)
 
     def _finish(self):
@@ -7007,7 +7125,7 @@ class SessionCard(QWidget):
 
     def _show_apps(self):
         totals = self.app_totals()
-        bits = [f"{a} {fmt_min(round(m))} min" + (" (distracting)" if self.marks.get(a) == "distracting" else "")
+        bits = [f"{app_nice(a.removesuffix('.exe'))} {fmt_min(round(m))} min" + (" (distracting)" if self.marks.get(a) == "distracting" else "")
                 for a, m in totals[:4] if m >= 0.5]
         self.apps_line.setText("Apps: " + " · ".join(bits) if bits else "")
         self.apps_line.setVisible(bool(bits) and not self.app_buttons)   # the buttons show the minutes already
@@ -7032,7 +7150,7 @@ class SessionCard(QWidget):
         apps = [(a, m) for a, m in self.app_totals() if m >= 1][:8]   # ponytail: 8 biggest, the rest are noise
         for i, (a, m) in enumerate(apps):
             b = QPushButton(self.mark_row)
-            b.setProperty("label", f"{short_text(a.removesuffix('.exe'), 14)}  {fmt_min(round(m))} min")
+            b.setProperty("label", f"{short_text(app_nice(a.removesuffix('.exe')), 14)}  {fmt_min(round(m))} min")
             b.setText(b.property("label"))
             b.setObjectName("appChip")
             b.setToolTip(a)
@@ -8275,13 +8393,35 @@ def edge_jump(ed, e):
 
 
 WEB_LINK = re.compile(r"(?:https?://|www\.)[^\s<>\"]+")
+NOTE_LINK = re.compile(r"\[\[([^\[\]]+)\]\]")      # [[Note title]]: a link to that note (a title can run over lines)
+
+
+def link_key(title):
+    """How links match titles: case and spacing (line breaks too) don't matter."""
+    return " ".join(title.split()).casefold()
+LINK_ONLY = re.compile(r"(?:blob:|https?:|data:|file:)\S*")
+
+
+def mime_image(md):
+    """The picture in copied or dropped data, or None. Text that is only a link doesn't count as text: WhatsApp
+    puts a blob: link beside the picture it copies. Real text with it (a copied spreadsheet range) stays text."""
+    if not md.hasImage():
+        return None
+    text = md.text().strip() if md.hasText() else ""
+    if text and not LINK_ONLY.fullmatch(text):
+        return None
+    img = QImage(md.imageData())
+    return None if img.isNull() else img
 
 
 class AutoText(QTextEdit):
     """Plain-text editor that wraps and grows to fit its content (no inner scrolling).
     single_line: Enter finishes editing instead of adding a line; pasted newlines become spaces.
-    A web link in it shows a hand on hover and opens in the browser on click."""
+    A web link in it shows a hand on hover and opens in the browser on click; a [[Note title]] link emits
+    note_clicked with the title. Typing [[ emits note_wanted, to pick a note to link."""
     submitted = Signal()
+    note_clicked = Signal(str)
+    note_wanted = Signal()
 
     def __init__(self, text, placeholder="", single_line=False, min_lines=1):
         super().__init__()
@@ -8299,6 +8439,9 @@ class AutoText(QTextEdit):
         self.document().contentsChanged.connect(self._fit)
         self.viewport().setMouseTracking(True)
         self._press_link = ""
+        self._link_sels, self._tinted = [], None
+        self.document().contentsChanged.connect(self._mark_links)
+        self._mark_links()
         self._fit()
 
     def _link_hit(self, pos):
@@ -8310,11 +8453,14 @@ class AutoText(QTextEdit):
             return None
         block = doc.findBlock(n)
         i = n - block.position()
-        for m in WEB_LINK.finditer(block.text()):
-            url = m.group().rstrip(".,;:!?)")
+        for m in WEB_LINK.finditer(block.text()):          # a web address wins, even inside a [[note]] link
+            url = m.group().rstrip(".,;:!?)]")
             if m.start() <= i < m.start() + len(url):
                 at = block.position() + m.start()
                 return at, at + len(url), url if "://" in url else "https://" + url
+        for m in NOTE_LINK.finditer(self.toPlainText()):      # the whole text: a link can span lines
+            if m.start() <= n < m.end():
+                return m.start(), m.end(), "note:" + m.group(1).strip()
         return None
 
     def link_at(self, pos):
@@ -8322,9 +8468,46 @@ class AutoText(QTextEdit):
         hit = self._link_hit(pos)
         return hit[2] if hit else ""
 
-    def _tint_link(self, hit):
-        """The hovered link in the accent color, underlined; nothing tinted when hit is None."""
+    def _mark_links(self):
+        """[[Note title]] set apart from the words around it: the title in the accent on a soft wash, brackets
+        faint. Drawn as overlays, so the text itself (and its undo, its saves) is untouched."""
+        text = self.toPlainText()
         sels = []
+        for m in (NOTE_LINK.finditer(text) if "[[" in text else ()):
+            for a, b, ink, wash in ((m.start(), m.end(), "text", "surface_hi"),
+                                    (m.start(), m.start() + 2, "faint", ""), (m.end() - 2, m.end(), "faint", "")):
+                sel = QTextEdit.ExtraSelection()
+                sel.cursor = QTextCursor(self.document())
+                sel.cursor.setPosition(a)
+                sel.cursor.setPosition(b, QTextCursor.KeepAnchor)
+                sel.format.setForeground(QColor(C[ink]))
+                if wash:                    # a neutral wash and a dotted underline: a link, not an alarm
+                    sel.format.setBackground(QColor(C[wash]))
+                    sel.format.setUnderlineStyle(QTextCharFormat.DotLine)
+                    sel.format.setUnderlineColor(QColor(C["dim"]))
+                sels.append(sel)
+            for w in WEB_LINK.finditer(m.group()):       # a web address inside: blue and underlined, its own link
+                url = w.group().rstrip(".,;:!?)]")
+                sel = QTextEdit.ExtraSelection()
+                sel.cursor = QTextCursor(self.document())
+                sel.cursor.setPosition(m.start() + w.start())
+                sel.cursor.setPosition(m.start() + w.start() + len(url), QTextCursor.KeepAnchor)
+                sel.format.setForeground(QColor(C["urge"]))
+                sel.format.setFontUnderline(True)
+                sel.format.setUnderlineStyle(QTextCharFormat.SingleUnderline)
+                sel.format.setUnderlineColor(QColor(C["urge"]))
+                sels.append(sel)
+        if sels or self._link_sels:
+            self._link_sels = sels
+            self._tinted = None
+            self.setExtraSelections(sels)
+
+    def _tint_link(self, hit):
+        """The hovered link in the accent color, underlined, over the [[note]] marks; none when hit is None."""
+        if hit == self._tinted:
+            return          # same link (or none) as the last mouse move: no repaint, so moving over text stays still
+        self._tinted = hit
+        sels = list(self._link_sels)
         if hit:
             sel = QTextEdit.ExtraSelection()
             sel.cursor = QTextCursor(self.document())
@@ -8348,6 +8531,7 @@ class AutoText(QTextEdit):
 
     def mousePressEvent(self, e):
         self._press_link = self.link_at(e.position()) if e.button() == Qt.LeftButton else ""
+        self._press_at = e.globalPosition().toPoint()
         if not self._press_link:        # a click on a link opens it instead of starting an edit
             super().mousePressEvent(e)
 
@@ -8355,8 +8539,13 @@ class AutoText(QTextEdit):
         link, self._press_link = self._press_link, ""
         if not link:
             super().mouseReleaseEvent(e)
-        elif self.link_at(e.position()) == link:
-            QDesktopServices.openUrl(QUrl(link))
+        elif (e.globalPosition().toPoint() - self._press_at).manhattanLength() < QApplication.startDragDistance():
+            # judged on the screen, not the text: the list may shift a few px under a still mouse mid-click
+            # (another note's open line closing as this one takes focus), which used to swallow the click
+            if link.startswith("note:"):
+                self.note_clicked.emit(link[5:])
+            else:
+                QDesktopServices.openUrl(QUrl(link))
 
     def mouseDoubleClickEvent(self, e):
         if not self.link_at(e.position()):
@@ -8388,6 +8577,10 @@ class AutoText(QTextEdit):
         if edge_jump(self, e):
             return
         super().keyPressEvent(e)
+        if e.text() == "[":
+            c = self.textCursor()
+            if c.position() >= 2 and self.toPlainText()[c.position() - 2:c.position()] == "[[":
+                self.note_wanted.emit()
 
     def insertFromMimeData(self, md):
         if self.single and md.hasText():
@@ -8527,14 +8720,15 @@ def pill_check_later(card):
 
 
 def deadline_text(value):
-    """'Due today', 'Due tomorrow', 'Due Fri', 'Due Tue, Oct 28' or 'Overdue · Oct 20'."""
+    """Always the day and the date: 'Due today · Sun, Nov 15', 'Due Tue, Nov 17' or 'Overdue · Fri, Oct 20'."""
     d = datetime.fromisoformat(value).date()
     days = (d - datetime.now().date()).days
+    when = f"{d:%a}, {d:%b} {d.day}"
     if days < 0:
-        return f"Overdue · {d:%b} {d.day}"
+        return f"Overdue · {when}"
     if days < 2:
-        return ("Due today", "Due tomorrow")[days]
-    return f"Due {d:%a}" if days < 7 else f"Due {d:%a}, {d:%b} {d.day}"
+        return f"{('Due today', 'Due tomorrow')[days]} · {when}"
+    return f"Due {when}"
 
 
 class DeadlinePicker(QFrame):
@@ -10044,6 +10238,7 @@ class TaskCard(QFrame):
         pad = 3 if self.depth else 7                # steps sit closer together, under their note
         outer.setContentsMargins(ROW_MARGIN + RING_GAP + self.depth * self.IND, pad, 6, pad)
         self.hover = Ease(self)
+        self.found = Ease(self, ms=260)          # the brief glow when a link or reminder brings you here
         self.setMouseTracking(True)     # the grab cursor over the grip zone
         outer.setSpacing(9)
 
@@ -10078,14 +10273,19 @@ class TaskCard(QFrame):
         if tree.get("kids"):                # right after the title: hide or show the steps under it
             self.fold = QToolButton(self.title)
             self.fold.setObjectName("fold")
-            self.fold.setText("▾" if tree.get("open") else f"▸ {tree['hidden']}")
-            self.fold.setToolTip("Hide or show steps (Ctrl+.)")
+            n = tree["hidden"] if not tree.get("open") else tree["kids"]
+            self.fold.setText("\u25BE" if tree.get("open") else f"\u25B8 {n} step{'s' if n != 1 else ''}")
+            self.fold.setToolTip("Hide the steps (Ctrl+.)" if tree.get("open") else "Show the steps (Ctrl+.)")
             self.fold.setCursor(Qt.PointingHandCursor)
             self.fold.setFocusPolicy(Qt.NoFocus)
+            if tree.get("open"):               # steps showing: a quiet but clear outlined button
+                look = f"color: {C['dim']}; background: {C['surface_hi']}; border: 1px solid {C['border']};"
+            else:                              # steps hidden: filled in the accent, so you see there's more
+                look = (f"color: {C['accent_text']}; background: {C['accent_soft']}; "
+                        f"border: 1px solid {C['accent_soft']}; font-weight: 600;")
             self.fold.setStyleSheet(
-                f"QToolButton#fold {{ color: {C['faint']}; background: transparent; border: none; border-radius: 4px; "
-                f"padding: 0px 3px; font-size: 10px; }} "
-                f"QToolButton#fold:hover {{ color: {C['text']}; background: {C['border']}; }}")
+                f"QToolButton#fold {{ {look} border-radius: 8px; padding: 0px 6px; font-size: 11px; }} "
+                f"QToolButton#fold:hover {{ color: {C['text']}; border: 1px solid {C['dim']}; }}")
             self.fold.clicked.connect(lambda: panel.toggle_collapse(task))
             self.fold.adjustSize()
             self.title.setViewportMargins(0, 0, self.fold.width() + 4, 0)   # room for it at the end of any line
@@ -10155,7 +10355,10 @@ class TaskCard(QFrame):
         self.desc.setObjectName("details")
         self.desc.textChanged.connect(self._on_desc)
         body.addWidget(self.desc)
-        self.desc.setVisible(bool(task["desc"].strip()))   # after adding: a parentless show pops a window
+        self.desc.setVisible(bool(task["desc"].strip()))
+        for ed in (self.title, self.desc):
+            ed.note_clicked.connect(panel.open_note_link)
+            ed.note_wanted.connect(lambda ed=ed: panel.pick_note_link(ed))   # after adding: a parentless show pops a window
         self.title.submitted.connect(lambda: QTimer.singleShot(0, self.select))   # Enter: done editing
 
         self.drop_hint = QLabel("Drop to attach to this task")
@@ -10164,14 +10367,13 @@ class TaskCard(QFrame):
         self.drop_hint.hide()
         body.addWidget(self.drop_hint)
 
-        if task["attachments"]:
-            grid = QGridLayout()
-            grid.setSpacing(5)
-            grid.setContentsMargins(0, 3, 0, 0)
-            for i, a in enumerate(task["attachments"]):
-                grid.addWidget(AttachmentTile(panel, task, a), i // 4, i % 4)
-            grid.setColumnStretch(4, 1)
-            body.addLayout(grid)
+        self.att_box = QWidget()
+        grid = QGridLayout(self.att_box)
+        grid.setSpacing(5)
+        grid.setContentsMargins(0, 3, 0, 0)
+        grid.setColumnStretch(4, 1)
+        body.addWidget(self.att_box)
+        self.fill_attachments()
 
         self.attach_hint = QLabel("Paste or drop a photo or file to attach")
         self.attach_hint.setObjectName("attachHint")
@@ -10416,6 +10618,9 @@ class TaskCard(QFrame):
             self.margin.append((f"{tr['kids_done']} of {tr['kids']}", "steps", "Steps done"))
         if t.get("star") and live and not self.panel.starred:      # on the Starred tab it goes without saying
             self.margin.append(("★ starred", "idea", "On the Starred tab"))
+        if t.get("star") and self.panel.starred:
+            name = self.panel.store.list_of(t)["name"]
+            self.margin.append((f"\u2197 {name}", "jump", f"Click to go to this note in {name}"))
         self._fit_margin()
         stripe = next((kind for k, kind in (("urgent", "urgent"), ("antiglimmer", "anti"), ("distraction", "dist"),
                                             ("glimmer", "glimmer"), ("urge", "urge"), ("idea", "idea"))
@@ -10587,6 +10792,10 @@ class TaskCard(QFrame):
         if self._has_actions:
             QTimer.singleShot(0, self._show_pill_for_keys)   # after the scroll, so it lands under this note
 
+    def flash_found(self):
+        self.found.to(1.0)
+        QTimer.singleShot(900, self, lambda: self.found.to(0.0))
+
     def _show_pill_for_keys(self):
         """The selected note shows its Later / Let go / Delete pill too (in the gap under it, off the text)."""
         try:
@@ -10632,7 +10841,7 @@ class TaskCard(QFrame):
         return self.hasFocus() or any(b.hasFocus() for b in self.act_btns) or self.underMouse()
 
     FLAG_TONE = {"urgent": "urgent", "anti": "anti", "dist": "dist", "glimmer": "glimmer", "urge": "urge",
-                 "idea": "idea", "steps": "faint"}
+                 "idea": "idea", "steps": "faint", "jump": "accent_text"}
     IND = 24                # how far each level of steps sits in
 
     @classmethod
@@ -10683,16 +10892,21 @@ class TaskCard(QFrame):
             p.drawLine(QPointF(x, ring.bottom() + 3), QPointF(x, h))
 
     def _paint_grip(self, p):
-        """Six dots just right of the margin rule, level with the ring: the handle to drag the note by."""
-        dot = QColor(C["faint"])
-        dot.setAlphaF(self.hover.v)
-        p.setPen(Qt.NoPen)
-        p.setBrush(dot)
+        """Six dots just right of the margin rule, level with the ring: the handle to drag the note by (to a new
+        place, or onto another tab). On it: a handle-shaped fill and darker dots."""
         ring = self.chk.geometry()
         cy = ring.top() + ring.height() / 2
-        for x in (ROW_MARGIN + 3.5, ROW_MARGIN + 7.5):
-            for dy in (-4, 0, 4):
-                p.drawEllipse(QPointF(x, cy + dy), 1.1, 1.1)
+        hot = getattr(self, "_grip_hot", False)
+        p.setPen(Qt.NoPen)
+        if hot:
+            p.setBrush(QColor(C["border"]))
+            p.drawRoundedRect(QRectF(ROW_MARGIN + 0.5, cy - 10, 11, 20), 4, 4)
+        dot = QColor(C["text"] if hot else C["dim"])
+        dot.setAlphaF(self.hover.v)
+        p.setBrush(dot)
+        for x in (ROW_MARGIN + 3.5, ROW_MARGIN + 8.5):
+            for dy in (-5, 0, 5):
+                p.drawEllipse(QPointF(x, cy + dy), 1.5, 1.5)
 
     def _grip_zone(self, x):
         """Left of the ring on a row of the main list: press here and pull to move the note."""
@@ -10716,6 +10930,11 @@ class TaskCard(QFrame):
             fill = QColor(C["surface_hi"])
             fill.setAlphaF(0.6 * self.hover.v)
             p.setBrush(fill)
+            p.drawRect(text_side)
+        if self.found.v:                         # just arrived here from a link: a soft glow that fades
+            glow = QColor(C["urge"])
+            glow.setAlphaF(0.22 * self.found.v)
+            p.setBrush(glow)
             p.drawRect(text_side)
         if self.task["id"] == getattr(self.panel, "_focus_tid", None):   # focusing on this note: tint + bar
             tint = QColor(C["timer"])
@@ -10758,7 +10977,7 @@ class TaskCard(QFrame):
             return True
         if k in (Qt.Key_Return, Qt.Key_Enter):
             if mods & Qt.ControlModifier and mods & Qt.ShiftModifier:
-                self.panel.step_add(self.task)
+                self.panel.step_add(self.task, first=True)
             elif mods & Qt.ControlModifier:
                 self.panel.done_from_keyboard(self)
             else:
@@ -10784,6 +11003,15 @@ class TaskCard(QFrame):
         t = self.task if st.children(self.task) else st.parent_of(self.task)
         if t is not None:
             self.panel.toggle_collapse(t)
+
+    def _edit_shorthand(self):
+        st, t = self.panel.store, self.task
+        key = ask(self, "Shorthand for this note", st.shorthand_of(t))
+        if key is None:
+            return
+        key = re.sub(r"\W", "", key).lower()
+        st.set_shorthand(key, t)
+        self.panel._toast(f"Start a note with {key}. to put it here" if key else "Shorthand removed", ms=4000)
 
     def contextMenuEvent(self, e):
         m = QMenu(self)
@@ -10814,7 +11042,7 @@ class TaskCard(QFrame):
         if self.play_btn is not None:
             m.addAction("Focus on this", lambda: self.panel.focus_on(t))
         if self.step_btn is not None:
-            m.addAction("Add step	Ctrl+Shift+Enter", lambda: self.panel.step_add(t))
+            m.addAction("Add step	Ctrl+Shift+Enter", lambda: self.panel.step_add(t, first=True))
         if not (t["done"] and not t.get("parent")):
             m.addAction("Make it a step\tAlt+Right", lambda: self.panel.indent(t))
         if t.get("parent"):
@@ -10822,6 +11050,9 @@ class TaskCard(QFrame):
         if st.children(t):
             m.addAction(("Show steps" if t.get("collapsed") else "Hide steps") + "\tCtrl+.",
                         lambda: self.panel.toggle_collapse(t))
+        if not t["done"] and st.depth(t) < MAX_STEP_DEPTH:
+            key = st.shorthand_of(t)
+            m.addAction(f"Shorthand: {key}." if key else "Shorthand...", self._edit_shorthand)
         m.addSeparator()
         others = [l for l in self.panel.store.lists if l is not self.panel.store.list_of(self.task)]
         if others:
@@ -10845,7 +11076,7 @@ class TaskCard(QFrame):
             if not tips and ROW_MARGIN - 8 <= e.pos().x() < ROW_MARGIN + 2 and not self.task["done"]:
                 tips = [tip for _w, k, tip in self.margin if k == "urgent"]
             if not tips and self._grip_zone(e.pos().x()):
-                tips = ["Drag to move. Pull right to make it a step"]
+                tips = ["Drag to move. Pull right to make it a step. Drop on a tab to send it there"]
             if tips:
                 QToolTip.showText(e.globalPos(), tips[0], self)
                 return True
@@ -10880,10 +11111,15 @@ class TaskCard(QFrame):
             e.accept()
             return
         if not e.buttons():
-            if self._grip_zone(e.position().x()):
+            hot = self._grip_zone(e.position().x())
+            if hot:
                 self.setCursor(Qt.OpenHandCursor)
             else:
                 self.unsetCursor()
+            if hot != getattr(self, "_grip_hot", False):
+                self._grip_hot = hot
+                self.update()
+            self._hover_in()            # the mouse moved after a scroll: now it's a real hover
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e):  # click on the note (not its text): select it, like the arrow keys do
@@ -10893,14 +11129,23 @@ class TaskCard(QFrame):
             self.unsetCursor()
             self.panel.drag_end(True)
             return
+        if e.button() == Qt.LeftButton and any(k == "jump" and r.contains(e.position())
+                                               for r, _w, k, _t in self._kind_rects()):
+            self.panel.open_task(self.task)      # Starred: the list name in the margin takes you there
+            return
         if e.button() == Qt.LeftButton:
             self.select()
         super().mouseReleaseEvent(e)
 
     def enterEvent(self, e):
         self.hover.to(1.0)
-        if not self._has_actions:
+        self._hover_in()
+
+    def _hover_in(self):
+        if not self._has_actions or self.actions.isVisible():
             return
+        if QCursor.pos() == self.panel._scroll_cursor:
+            return          # notes sliding under a mouse that hasn't moved since the scroll: no line opening, no jitter
         if any(c.pill_in_use() for c in self.panel.live_cards() if c is not self):
             return                      # you're on another note's buttons with the keyboard: leave that one alone
         if QCursor.pos() == self.panel._nav_cursor:
@@ -10912,6 +11157,7 @@ class TaskCard(QFrame):
 
     def leaveEvent(self, e):
         self.hover.to(0.0)
+        self._grip_hot = False
         QTimer.singleShot(60, self.maybe_hide_pill)   # it may be on its way to the pill
 
     def resizeEvent(self, e):
@@ -10933,7 +11179,7 @@ class TaskCard(QFrame):
         h = self.actions.height()
         opening = self._added_to - self.added.height() if self.added.isVisible() else 0   # where the line will end
         y = g.top() + max(0, g.height() + opening - self.outer.contentsMargins().bottom() - h)
-        self.actions.move(g.right() - 6 - self.actions.width(), y)
+        self.actions.move(g.x() + g.width() - 6 - self.actions.width(), y)     # the room _fit_added counts on
         self.actions.raise_()
 
     GROW_MS = 160      # the added line easing open under a hovered note; 0 = at once
@@ -10994,7 +11240,8 @@ class TaskCard(QFrame):
             pass
 
     def _on_title(self):
-        self.task["title"] = self.title.toPlainText()
+        old, self.task["title"] = self.task["title"], self.title.toPlainText()
+        self.panel.rename_links(self.task, old, self.task["title"])
         self.panel.store.save()
 
     def _on_desc(self):
@@ -11064,13 +11311,16 @@ class TaskCard(QFrame):
                 self.set_active(False)
                 self.select()
                 return True
-            if (obj is self.title and e.key() in (Qt.Key_Return, Qt.Key_Enter) and self.depth and
+            if (obj is self.title and e.key() in (Qt.Key_Return, Qt.Key_Enter) and
                     not e.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier) and not self.panel.is_filtering()):
-                self.panel.step_enter(self)     # the next step, like a checklist
+                if self.depth:
+                    self.panel.step_enter(self)     # the next step, like a checklist
+                else:
+                    self.panel.step_add(self.task, first=True)     # on a note: its first step, right under it
                 return True
             if (e.key() in (Qt.Key_Return, Qt.Key_Enter) and e.modifiers() & Qt.ControlModifier
                     and e.modifiers() & Qt.ShiftModifier):
-                self.panel.step_add(self.task)
+                self.panel.step_add(self.task, first=True)        # a new step right under this one
                 return True
             if e.key() in (Qt.Key_Return, Qt.Key_Enter) and e.modifiers() & Qt.ControlModifier:
                 self.panel.done_from_keyboard(self)
@@ -11092,6 +11342,18 @@ class TaskCard(QFrame):
                 self.panel.move_task(self.task, -1 if e.key() == Qt.Key_Up else 1, keep_selected=False)
                 return True
         return super().eventFilter(obj, e)
+
+    def fill_attachments(self):
+        """The tiles for this note's attachments, rebuilt in place when one is added or removed."""
+        grid = self.att_box.layout()
+        while grid.count():
+            w = grid.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        for i, a in enumerate(self.task["attachments"]):
+            grid.addWidget(AttachmentTile(self.panel, self.task, a), i // 4, i % 4)
+        self.att_box.setVisible(bool(self.task["attachments"]))
 
     def _set_drag(self, on):
         self.setProperty("drag", on)
@@ -11445,7 +11707,8 @@ def line_icon(kind, color, size=26):
     on high-DPI screens: "trash", "tag", "bell", "pencil", "open", "eyeoff", "close", "pin", "calendar", "repeat",
     "notes", "video", "plus", "camera", "mic", "dot", "play", "pause", "prev", "next", "folder", "save", "film",
     "face", "flip", "check", "copy", "link", "left", "right", "refresh", "gear", "timer", "search", "music",
-    "block", "help" and "sparkle". A "-off" ending
+    "block", "help", "sparkle" and the weather ones: "sun", "sunrise", "sunset", "cloud", "partcloud", "rain",
+    "snow", "storm", "drop". A "-off" ending
     crosses it out
     ("mic-off")."""
     from PySide6.QtGui import QIcon
@@ -11741,6 +12004,52 @@ def line_icon(kind, color, size=26):
         string = QPainterPath(QPointF(12, 15))
         string.cubicTo(9.5, 17.5, 14.5, 19, 11.5, 22)
         p.drawPath(string)
+    elif kind in ("sun", "sunrise", "sunset"):                              # a sun; at the horizon for rise/set
+        low = kind != "sun"
+        cy, r = (17, 4.5) if low else (12, 4)
+        if low:
+            p.drawLine(QPointF(2.5, 20.5), QPointF(21.5, 20.5))
+            p.drawArc(QRectF(12 - r, cy - r, 2 * r, 2 * r), 0, 180 * 16)
+        else:
+            p.drawEllipse(QPointF(12, cy), r, r)
+        for a in ((180, 225, 270, 315, 360) if low else range(0, 360, 45)):
+            c, s = math.cos(math.radians(a)), math.sin(math.radians(a))
+            p.drawLine(QPointF(12 + (r + 2.5) * c, cy + (r + 2.5) * s), QPointF(12 + (r + 4.5) * c, cy + (r + 4.5) * s))
+        if low:                                                             # the arrow says which way it goes
+            up = kind == "sunrise"
+            p.drawPolyline([QPointF(9.5, 6 if up else 3.5), QPointF(12, 3.5 if up else 6),
+                            QPointF(14.5, 6 if up else 3.5)])
+    elif kind in ("cloud", "partcloud", "rain", "snow", "storm"):
+        if kind == "partcloud":                                             # a sun peeking from behind
+            p.drawArc(QRectF(10, 3, 9, 9), 0, 180 * 16)
+            p.drawLine(QPointF(14.5, 0.8), QPointF(14.5, 1.2))
+            p.drawLine(QPointF(20.5, 7.5), QPointF(21.5, 7.5))
+        cloud = QPainterPath()
+        top = 14.5 if kind in ("rain", "snow", "storm") else 17.5           # room under it for what falls
+        cloud.moveTo(7, top)
+        cloud.cubicTo(3, top, 3, top - 6, 7.5, top - 6)
+        cloud.cubicTo(8.5, top - 10.5, 15.5, top - 10.5, 16.5, top - 6)
+        cloud.cubicTo(21, top - 6, 21, top, 17, top)
+        cloud.closeSubpath()
+        p.drawPath(cloud)
+        if kind == "rain":
+            for x in (8, 12, 16):
+                p.drawLine(QPointF(x, 17.5), QPointF(x - 1.2, 21))
+        elif kind == "snow":
+            p.setPen(Qt.NoPen)
+            p.setBrush(fill)
+            for x, y in ((8, 18.5), (12, 20.5), (16, 18.5)):
+                p.drawEllipse(QPointF(x, y), 1.3, 1.3)
+        elif kind == "storm":
+            p.drawPolyline([QPointF(13, 15.5), QPointF(10.5, 19), QPointF(13.5, 19), QPointF(11, 22.5)])
+    elif kind == "drop":                                                    # a rain drop
+        drop = QPainterPath()
+        drop.moveTo(12, 3)
+        drop.cubicTo(15, 8, 18, 11, 18, 14.5)
+        drop.cubicTo(18, 18, 15.3, 20.8, 12, 20.8)
+        drop.cubicTo(8.7, 20.8, 6, 18, 6, 14.5)
+        drop.cubicTo(6, 11, 9, 8, 12, 3)
+        p.drawPath(drop)
     if crossed:
         p.setPen(QPen(QColor(color), 2.0, Qt.SolidLine, Qt.RoundCap))
         p.drawLine(QPointF(3.5, 3.5), QPointF(20.5, 20.5))
@@ -12546,7 +12855,8 @@ def work_due_label(due, now=None):
         return "Date unavailable"
     now = now or datetime.now()
     delta = (due.date() - now.date()).days
-    day = "Today" if delta == 0 else "Tomorrow" if delta == 1 else due.strftime("%a %d %b")
+    day = due.strftime("%a %d %b")
+    day = f"Today {day}" if delta == 0 else f"Tomorrow {day}" if delta == 1 else day
     return f"{day}, {due.strftime('%I:%M %p').lstrip('0')}"
 
 
@@ -12953,6 +13263,7 @@ class Panel(RoundedWindow):
         # grouped: your notes (find, new list) | the focus session (music, block) | about (thoughts, help, settings) | close
         findb = self.findb = head_btn("search", "Search, filter and sort (Ctrl+F)", lambda: self.toggle_search())
         add = head_btn("plus", "New list", self._new_list)
+        calb = head_btn("calendar", "Full calendar", lambda: getattr(self, "open_calendar", lambda: None)())
         self.noise_btn = head_btn("music", "Background noise and music",
                                   lambda: getattr(self, "noise_menu", lambda a: None)(self.noise_btn))
         self.noise_btn.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -12963,7 +13274,7 @@ class Panel(RoundedWindow):
         helpb = head_btn("help", "How it works", lambda: self._help_menu(helpb))
         gear = head_btn("gear", "Settings", lambda: self._open_settings(gear))
         closeb = head_btn("close", "Close (Esc)", self.hide)
-        for i, group in enumerate(((findb, add), (self.noise_btn, self.block_btn), (aib, helpb, gear), (closeb,))):
+        for i, group in enumerate(((findb, add, calb), (self.noise_btn, self.block_btn), (aib, helpb, gear), (closeb,))):
             tabs_row.addSpacing(5 if i else 0)
             for w in group:
                 tabs_row.addWidget(w, 0, Qt.AlignTop)
@@ -13135,6 +13446,7 @@ class Panel(RoundedWindow):
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.verticalScrollBar().valueChanged.connect(self._list_scrolled)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list = RuledPage()
         self.list.setObjectName("list")
@@ -13375,6 +13687,7 @@ class Panel(RoundedWindow):
         self._refreshing_cards = True
         self._render_generation += 1
         pos = self.scroll.verticalScrollBar().value()
+        self.scroll.setUpdatesEnabled(False)    # no frame of the half-built list at the wrong scroll (fold, move...)
         self._nav_cards = []
         self._main_pending = []
         self._main_load_queued = False
@@ -13418,13 +13731,19 @@ class Panel(RoundedWindow):
         focus_card = self._build_sections(later_t, done_t, focus_id) or focus_card
         self._sync_nav_cards()
 
-        QTimer.singleShot(0, lambda: self.scroll.verticalScrollBar().setValue(pos))
+        def settle():
+            self.scroll.verticalScrollBar().setValue(pos)
+            self.scroll.setUpdatesEnabled(True)
+        QTimer.singleShot(0, settle)
         QTimer.singleShot(0, self._update_more)
         QTimer.singleShot(0, self._place_toast)
         pending = getattr(self, "_pending_select", None)
         self._pending_select = None
         if focus_card and select:
             QTimer.singleShot(0, focus_card.select)
+            if focus_card.task["id"] == self._flash_tid:
+                self._flash_tid = None
+                QTimer.singleShot(0, focus_card.flash_found)
         elif focus_card:
             target = focus_card.fb.get(focus_key) if focus_key else None
             (target or (focus_card.desc if focus_details else focus_card.title)).setFocus()
@@ -13495,6 +13814,7 @@ class Panel(RoundedWindow):
                 il.addStretch(1)
                 box.setWidget(inner)
                 box.verticalScrollBar().valueChanged.connect(lambda _, s=state: self._section_scrolled(s))
+                box.verticalScrollBar().valueChanged.connect(self._list_scrolled)
                 box.setMinimumHeight(48)
                 self.sec_lay.addWidget(box)
         self.sections.setVisible(bool(later_t or done_t))
@@ -13606,7 +13926,7 @@ class Panel(RoundedWindow):
         """A note left the main list (deleted, let go, done, Later): take its card out in place instead of
         rebuilding every card, then rebuild only the small Later / Completed sections. Returns False when a full
         refresh is needed instead (searching, or the list would become empty)."""
-        if self.starred or self.is_filtering() or self._main_pending or any(s["pending"] for s in self._section_batches):
+        if self.starred or self.is_filtering():     # cards not loaded yet (a long list) stay queued, untouched
             return False
         main = self._main_cards()
         gone = self._cards_of(task, main)
@@ -13617,6 +13937,7 @@ class Panel(RoundedWindow):
             card.hide()
             card.deleteLater()
             main.remove(card)
+        self._main_total -= len(gone)
         self._build_sections(self.later_in_order(), self.done_in_order())
         section_cards = [c for c in self.sections.findChildren(TaskCard) if self._alive(c)]
         self._nav_cards = main + section_cards
@@ -13626,6 +13947,46 @@ class Panel(RoundedWindow):
             QTimer.singleShot(0, lambda: self.select_index(min(pending, len(main) - 1)))
         QTimer.singleShot(0, self._update_more)
         QTimer.singleShot(0, self._place_toast)
+        self.update_counts()
+        self.bubble.set_count(self.store.open_count())
+        self.refresh_tab_counts()
+        self._built_fp = self._fingerprint()
+        return True
+
+    def fast_rebuild(self, task):
+        """A step was ticked: swap in fresh cards for just its top note and the steps under it, where they are,
+        instead of rebuilding the whole list (a full rebuild flashes and jumps). False: a full refresh instead."""
+        if self.starred or self.is_filtering():
+            return False
+        tasks = self.store.list_of(task)["tasks"]
+        top = ([task] + self.store.ancestors(task, tasks))[-1]
+        if top["done"] or top.get("later"):
+            return False
+        main = self._main_cards()
+        old = self._cards_of(top, main)
+        walk = self._walk([top], tasks)
+        if not old or any(t in self._main_pending for t in walk):
+            return False
+        sel = next((i for i, c in enumerate(old) if c.hasFocus()), None)
+        pending, self._pending_select = getattr(self, "_pending_select", None), None
+        pos = self.list_lay.indexOf(old[0])
+        self.list.setUpdatesEnabled(False)        # one repaint with the new cards at their full height
+        for c in old:
+            self.list_lay.removeWidget(c)
+            c.hide()
+            c.deleteLater()
+        new = []
+        for i, t in enumerate(walk):
+            card = TaskCard(self, t, pos + i, self._main_total)
+            self.list_lay.insertWidget(pos + i, card)
+            new.append(card)
+        self._sync_nav_cards()
+        if pending is not None:
+            QTimer.singleShot(0, lambda: self.select_index(pending))
+        elif sel is not None and new:
+            new[min(sel, len(new) - 1)].select()
+        QTimer.singleShot(0, lambda: self.list.setUpdatesEnabled(True))
+        QTimer.singleShot(0, self._update_more)
         self.update_counts()
         self.bubble.set_count(self.store.open_count())
         self.refresh_tab_counts()
@@ -14217,6 +14578,13 @@ class Panel(RoundedWindow):
         self._push_undo(f"→  Moved to {target['name']}", undo)
 
     _nav_cursor = None
+    _scroll_cursor = None
+
+    def _list_scrolled(self):
+        """Scrolling: shut the open hover line and keep new ones shut until the scroll settles."""
+        self._scroll_cursor = QCursor.pos()     # hover lines wait until the mouse itself moves, however slow the scroll
+        f = self.focusWidget()
+        self.hide_pills(keep=f if isinstance(f, TaskCard) else None)    # a note picked with the keys keeps its own
 
     def live_cards(self):
         out = []
@@ -14370,7 +14738,7 @@ class Panel(RoundedWindow):
         box.setText(f"<b>{APP_NAME}</b> {APP_VERSION}<br>{APP_TAGLINE}<br>{APP_FEATURES}<br><br>{APP_STORY}<br><br>Made by {link(AUTHOR_URL, APP_AUTHOR)}.<br><br>"
                     f"This app is free. If it helped you, a coffee keeps it going. Thanks! \U0001F49B<br><br>"
                     f"{link(GITHUB_URL, 'GitHub')}<br>{link(COFFEE_URL, 'Buy me a coffee')}<br><br>"
-                    f"<span style='color:{C['dim']}'>Thoughts stay local. Calendar and phone alerts are optional. No tracking.</span>")
+                    f"<span style='color:{C['dim']}'>Notes are saved on this PC. Google sync and phone alerts are optional. No tracking.</span>")
         box.setTextInteractionFlags(Qt.TextBrowserInteraction)
         for lab in box.findChildren(QLabel):
             lab.setOpenExternalLinks(True)
@@ -14498,10 +14866,12 @@ class Panel(RoundedWindow):
             self._reset_quick()
             self.send_btn.launch()
             def show_saved():
-                if not self.fast_add(t):
+                if t.get("parent") or not self.fast_add(t):
                     self.refresh()
                 if t.get("reminder"):
                     self._toast(reminder_confirmation(t["reminder"]), ms=4000)
+                elif t.get("parent"):
+                    self._toast(f"Added under {self.store.path_text(t)}", ms=3000)
             QTimer.singleShot(0, show_saved)
 
     def _edit_quick_reminder(self):
@@ -14523,15 +14893,22 @@ class Panel(RoundedWindow):
             if paths:
                 for p in paths:
                     self.store.add_path(task, p)
-                self.refresh_later(task["id"])
+                self._attachments_changed(task)
                 return True
-        if md.hasImage() and not md.hasText():
-            img = QImage(md.imageData())
-            if not img.isNull():
-                self.store.add_image(task, img)
-                self.refresh_later(task["id"])
-                return True
+        img = mime_image(md)
+        if img is not None:
+            self.store.add_image(task, img)
+            self._attachments_changed(task)
+            return True
         return False
+
+    def _attachments_changed(self, task):
+        """Redraw just this note's pictures and files; the rest of the list stays put (no rebuild, no jump)."""
+        card = next((c for c in self._nav_cards if c.task is task and self._alive(c)), None)
+        if card:
+            card.fill_attachments()
+        else:
+            self.refresh_later(task["id"])
 
     def eventFilter(self, obj, e):
         if (e.type() == QEvent.KeyPress and obj in [getattr(self, "quick", None),
@@ -14575,7 +14952,7 @@ class Panel(RoundedWindow):
             return True
         if obj is getattr(self, "quick", None) and e.type() == QEvent.KeyPress and e.matches(QKeySequence.Paste):
             md = QGuiApplication.clipboard().mimeData()
-            if md.hasUrls() or (md.hasImage() and not md.hasText()):
+            if md.hasUrls() or mime_image(md) is not None:
                 title = self.quick.text().strip() or f"Snip {datetime.now():%H:%M}"
                 t = self.store.new_task(title, source="list_paste", log=False)
                 if self.attach_mime(t, md):
@@ -14592,7 +14969,7 @@ class Panel(RoundedWindow):
     def task_from_mime(self, md, title="", source="list_drop", flags=None):
         """New task from dropped/pasted files, image or text. Returns the task, or None if nothing usable."""
         local = [u.toLocalFile() for u in md.urls() if u.isLocalFile()] if md.hasUrls() else []
-        if local or (md.hasImage() and not md.hasText()):
+        if local or mime_image(md) is not None:
             name = title or (Path(local[0]).name if local else f"Snip {datetime.now():%H:%M}")
             t = self.store.new_task(name, source=source, log=False)
             if self.attach_mime(t, md):
@@ -14637,9 +15014,11 @@ class Panel(RoundedWindow):
             if self.store.settings.get("close_on_outside", False):
                 force_foreground(self)    # a drop counts as using the list: keep it, until the next outside click
 
-    MAX_DEPTH = 2           # a note, its steps, their steps: three levels
+    MAX_DEPTH = MAX_STEP_DEPTH
 
-    def _can_move(self):
+    def _can_move(self, quiet=False):
+        if quiet:
+            return not self.starred and self.store.settings.get("sort", "manual") == "manual" and not self.is_filtering()
         if self.starred:
             self._toast("Starred shows notes from every list: move them in their own tab", ms=3000)
             return False
@@ -14749,8 +15128,8 @@ class Panel(RoundedWindow):
             return
         self.timer.start(self._mins("focus"), "focus", task=task)
 
-    def step_add(self, parent, after=None):
-        """A new empty step under the note (after a given step, else at the end), ready to type."""
+    def step_add(self, parent, after=None, first=False):
+        """A new empty step under the note (first, after a given step, else at the end), ready to type."""
         st = self.store
         if parent["done"] or st.depth(parent) >= self.MAX_DEPTH:
             return
@@ -14758,12 +15137,18 @@ class Panel(RoundedWindow):
         ts = st.list_of(t)["tasks"]
         ts.remove(t)
         t["parent"] = parent["id"]
-        anchor = st.subtree(after, ts)[-1] if after is not None else st.subtree(parent, ts)[-1]
+        anchor = parent if first else st.subtree(after if after is not None else parent, ts)[-1]
         ts.insert(ts.index(anchor) + 1, t)
         parent.pop("collapsed", None)
         st.log_captured(t)
         st.save()
-        self.refresh_later(t["id"])
+        if not self.fast_rebuild(t):
+            self.refresh_later(t["id"])
+            return
+        card = next((c for c in self._main_cards() if c.task is t), None)
+        if card:
+            card.title.setFocus()
+            QTimer.singleShot(0, lambda: self._alive(card) and self.scroll.ensureWidgetVisible(card))
 
     def step_enter(self, card):
         """Enter on a step's title: the next step. Enter on an empty one: done adding, back on the note."""
@@ -14784,7 +15169,8 @@ class Panel(RoundedWindow):
         self.drag_end(False)                    # a drag a refresh cut off: its ghost and line go first
         if card not in self._main_cards():
             return False
-        if not self._can_move():
+        reorder = self._can_move(quiet=True)    # can't reorder here (Starred, a sort, a search): tabs still take it
+        if not reorder and not self.tabs.isVisible() and not self._can_move():
             return False
         task = card.task
         cards = self._cards_of(task, self._main_cards())
@@ -14799,14 +15185,20 @@ class Panel(RoundedWindow):
         line.setFixedHeight(2)
         line.hide()
         n = len(cards) - 1
-        ghost = QLabel(((task["title"].strip() or "Untitled")[:40]) + (f"  +{n}" if n else ""), self.list)
+        label = ((task["title"].strip() or "Untitled")[:40]) + (f"  +{n}" if n else "")
+        ghost = QLabel(label, self)              # on the panel, so it follows you up over the tabs
         ghost.setAttribute(Qt.WA_TransparentForMouseEvents)
         ghost.setStyleSheet(f"background: {C['field']}; color: {C['text']}; border: 1px solid {C['border']}; "
                             f"border-radius: 6px; padding: 3px 8px;")
         ghost.adjustSize()
         ghost.hide()
+        mark = QFrame(self.tabs)                 # the tab you're over, outlined: let go to move it there
+        mark.setAttribute(Qt.WA_TransparentForMouseEvents)
+        mark.setStyleSheet(f"background: transparent; border: 2px solid {C['accent']}; border-radius: 6px;")
+        mark.hide()
         self._row_drag = {"task": task, "cards": cards, "h": self.store.height(task), "d0": card.depth,
-                      "x0": None, "slot": None, "line": line, "ghost": ghost}
+                      "x0": None, "slot": None, "line": line, "ghost": ghost, "label": label, "mark": mark,
+                      "tab": None, "reorder": reorder}
         return True
 
     def drag_move(self, gpos):
@@ -14817,10 +15209,28 @@ class Panel(RoundedWindow):
         if dr["x0"] is None:
             dr["x0"] = pos.x()
         rows = sorted((c for c in self._main_cards() if c.isVisible() and c not in dr["cards"]), key=lambda c: c.y())
-        line, ghost = dr["line"], dr["ghost"]
-        ghost.move(int(pos.x()) + 14, int(pos.y()) - ghost.height() // 2)
+        line, ghost, mark = dr["line"], dr["ghost"], dr["mark"]
+        tp = self.tabs.mapFromGlobal(gpos)
+        i = self.tabs.tabAt(tp) if self.tabs.isVisible() and self.tabs.rect().contains(tp) else -1
+        lid = self.tabs.tabData(i) if i >= 0 else None
+        target = next((l for l in self.store.lists if l["id"] == lid), None)
+        dr["tab"] = target if target is not self.store.list_of(dr["task"]) else None
+        ghost.setText(f"\u2192 {dr['tab']['name']}" if dr["tab"] else dr["label"])
+        ghost.adjustSize()
+        gp = self.mapFromGlobal(gpos)
+        ghost.move(gp.x() + 14, gp.y() - ghost.height() // 2)
         ghost.show()
         ghost.raise_()
+        if dr["tab"]:
+            mark.setGeometry(self.tabs.tabRect(i))
+            mark.show()
+            mark.raise_()
+        else:
+            mark.hide()
+        if dr["tab"] or not dr["reorder"]:
+            line.hide()
+            dr["slot"] = None
+            return
         k = next((i for i, c in enumerate(rows) if c.y() + c.height() / 2 > pos.y()), len(rows))
         above = rows[k - 1] if k > 0 else None
         below = rows[k] if k < len(rows) else None
@@ -14859,12 +15269,14 @@ class Panel(RoundedWindow):
                 c.setGraphicsEffect(None)
             except RuntimeError:
                 pass
-        for w in (dr["line"], dr["ghost"]):
+        for w in (dr["line"], dr["ghost"], dr["mark"]):
             try:
                 w.deleteLater()
             except RuntimeError:
                 pass
-        if drop and dr["slot"] is not None:
+        if drop and dr["tab"] is not None:
+            self.move_to_list(dr["task"], dr["tab"])
+        elif drop and dr["slot"] is not None:
             par, before = dr["slot"]
             self.place(dr["task"], par, before=before)
 
@@ -14975,16 +15387,125 @@ class Panel(RoundedWindow):
             self.show_nav_hint(False)
 
     def open_task(self, task):
-        """Show the list on this note's tab with the note selected (the reminder's Open note)."""
-        list_id = self.store.list_of(task)["id"]
-        if list_id != self.store.settings["current"]:
-            self.store.set_current(list_id)
+        """Show the list on this note's tab with the note selected (the reminder's Open note, a [[note]] link,
+        Starred's list name): out of Starred and the search, its section open, the notes above it unfolded."""
+        st = self.store
+        l = st.list_of(task)
+        chain = st.ancestors(task, l["tasks"])
+        for a in chain:
+            a.pop("collapsed", None)
+        top = chain[-1] if chain else task
+        if top["done"] or top.get("later"):
+            st.settings["open_section"] = "done" if top["done"] else "later"
+        self.starred = False
+        if self.is_filtering():
+            self.clear_filters()
+        if l["id"] != st.settings["current"]:
+            st.set_current(l["id"])
+        st.save()
         if self.isVisible():
             self.refresh_tabs()
             force_foreground(self)
         else:
             self.show_near_bubble()
+        self._flash_tid = task["id"]             # it lights up when it lands, even if it was already on screen
         self.refresh_later(task["id"], select=True)
+
+    _flash_tid = None
+
+    def find_note(self, title):
+        """The note with this title (any list, steps too), an open one first; None if there's none."""
+        key = link_key(title)
+        tasks = list(self.store.all_tasks())
+        hits = [t for t in tasks if link_key(t["title"]) == key]
+        if not hits:        # a link from before its note was renamed: the closest title, if it's clearly that one
+            near = difflib.get_close_matches(key, [link_key(t["title"]) for t in tasks], n=1, cutoff=0.75)
+            hits = [t for t in tasks if near and link_key(t["title"]) == near[0]]
+        return next((t for t in hits if not t["done"]), hits[0] if hits else None)
+
+    def rename_links(self, task, old, new):
+        """A note's title changed: every [[old title]] in other notes follows it, so links never go stale.
+        Skipped while another note shares the old title (whose links would those be?)."""
+        key = link_key(old)
+        if not key or link_key(new) == key or not new.strip():
+            return
+        tasks = list(self.store.all_tasks())       # a generator: walked twice below
+        if any(t is not task and link_key(t["title"]) == key for t in tasks):
+            return
+        swap = lambda m: f"[[{new}]]" if link_key(m.group(1)) == key else m.group()
+        changed = set()
+        for t in tasks:
+            for field in ("title", "desc"):
+                text = t.get(field) or ""
+                if "[[" in text:
+                    fixed = NOTE_LINK.sub(swap, text)
+                    if fixed != text:
+                        t[field] = fixed
+                        changed.add(t["id"])
+        if not changed:
+            return
+        self.store.save()
+        for card in self.live_cards():          # notes on screen show the new title at once
+            if card.task["id"] in changed:
+                for ed, field in ((card.title, "title"), (card.desc, "desc")):
+                    if not ed.hasFocus() and ed.toPlainText() != card.task[field]:
+                        ed.blockSignals(True)
+                        ed.setPlainText(card.task[field])
+                        ed.blockSignals(False)
+                        ed._mark_links()
+                        ed._fit()
+
+    def open_note_link(self, title):
+        t = self.find_note(title)
+        if t is None:      # ponytail: links by title, so a renamed note breaks its links; store ids if that bites
+            self._toast(f"No note called \u201C{title}\u201D", ms=3000)
+        else:
+            self.open_task(t)
+
+    def pick_note_link(self, edit):
+        """Typed [[ in a note: pick a note (type to filter, arrows, Enter or click) and [[Its title]] goes in."""
+        titles = sorted({t["title"].strip() for t in self.store.all_tasks() if t["title"].strip() and not t["done"]},
+                        key=str.casefold)
+        if not titles:
+            return
+        pop = QFrame(self, Qt.Popup)
+        pop.setObjectName("notePicker")
+        pop.setStyleSheet(f"QFrame#notePicker {{ background: {C['surface']}; border: 1px solid {C['border']}; "
+                          f"border-radius: 8px; }}")
+        lay = QVBoxLayout(pop)
+        lay.setContentsMargins(6, 6, 6, 6)
+        box = QLineEdit()
+        box.setPlaceholderText("Link a note: type to find it")
+        lst = QListWidget()
+        lay.addWidget(box)
+        lay.addWidget(lst)
+
+        def fill(q=""):
+            lst.clear()
+            lst.addItems([x for x in titles if q.casefold() in x.casefold()][:60])
+            lst.setCurrentRow(0)
+
+        def pick(item=None):
+            item = item or lst.currentItem()
+            pop.close()
+            if item and self._alive(edit):
+                edit.textCursor().insertText(item.text() + "]]")
+                edit.setFocus()
+
+        def step(d):
+            if lst.count():
+                lst.setCurrentRow(max(0, min(lst.count() - 1, lst.currentRow() + d)))
+
+        box.textChanged.connect(fill)
+        box.returnPressed.connect(pick)
+        lst.itemClicked.connect(pick)
+        QShortcut(QKeySequence(Qt.Key_Down), pop, lambda: step(1))
+        QShortcut(QKeySequence(Qt.Key_Up), pop, lambda: step(-1))
+        fill()
+        pop.resize(320, 260)
+        pop.move(edit.mapToGlobal(edit.cursorRect().bottomLeft()))
+        pop.show()
+        box.setFocus()
 
     def set_done(self, task, on, record=True):
         """Done: the note and its open steps (those marked closed_with). Reopen: the note, the done notes above
@@ -15015,7 +15536,7 @@ class Panel(RoundedWindow):
         if on and top:
             self.remove_later(task, pause_ms=140, kind="done")    # tick, then away
         else:
-            self.refresh_later()                                   # a step stays where it is, checked
+            QTimer.singleShot(0, lambda: self.fast_rebuild(task) or self.refresh())   # a step stays put, checked
         if record:
             def undo():
                 for x, done, at, cw in before:
@@ -15054,7 +15575,7 @@ class Panel(RoundedWindow):
 
     def remove_attachment(self, task, att):
         self.store.remove_attachment(task, att)
-        self.refresh_later(task["id"])
+        self._attachments_changed(task)
 
     # ---- show / hide
     def toggle(self):
@@ -15567,8 +16088,9 @@ class QuickBox(RoundedWindow):
             self.focus_return.give_back()
         super().hideEvent(e)
 
-    def _done(self, reminder=None):
-        self._say(reminder_confirmation(reminder) if reminder else "Parked \u2713", f"color: {C['glimmer']};")
+    def _done(self, reminder=None, under=""):
+        self._say(reminder_confirmation(reminder) if reminder else f"Parked under {under} \u2713" if under
+                  else "Parked \u2713", f"color: {C['glimmer']};")
         self.send_btn.launch()
         self.panel.refresh_later()
         delay = 1500 if reminder else 500
@@ -15605,7 +16127,7 @@ class QuickBox(RoundedWindow):
             self.details.clear()
             self.pending_reminder = None
             self._refresh_reminder()
-            self._done(t.get("reminder"))
+            self._done(t.get("reminder"), self.panel.store.path_text(t))
         else:
             self._say("")
 
@@ -15657,7 +16179,7 @@ class QuickBox(RoundedWindow):
             self.details.clear()
             self.pending_reminder = None
             self._refresh_reminder()
-            self._done(t.get("reminder"))
+            self._done(t.get("reminder"), self.panel.store.path_text(t))
 
     def eventFilter(self, obj, e):
         if (e.type() == QEvent.KeyPress and obj in [self.edit, self.details, *self.flags.values()]
@@ -15674,7 +16196,7 @@ class QuickBox(RoundedWindow):
             return True
         if e.type() == QEvent.KeyPress and e.matches(QKeySequence.Paste) and obj in (self.edit, self.details):
             md = QGuiApplication.clipboard().mimeData()
-            if md.hasUrls() or (md.hasImage() and not md.hasText()):
+            if md.hasUrls() or mime_image(md) is not None:
                 title = self.edit.text().strip() or f"Snip {datetime.now():%H:%M}"
                 t = self.panel.store.new_task(title, source="private_note_paste", log=False)
                 if self.panel.attach_mime(t, md):
@@ -15685,7 +16207,7 @@ class QuickBox(RoundedWindow):
                     self.edit.clear()
                     self.pending_reminder = None
                     self._refresh_reminder()
-                    self._done(t.get("reminder"))
+                    self._done(t.get("reminder"), self.panel.store.path_text(t))
                 else:
                     self.panel.store.discard_new(t)
                 return True
@@ -15845,8 +16367,9 @@ class PreviewTile(QAbstractButton):
         paint_tile(p, r, self.isChecked(), self.hover.v, 6)
         if self.pix is not None and not self.pix.isNull():
             s = min(self.width() - 20, self.height() - 34)
-            pm = self.pix.scaled(s, s, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            p.drawPixmap(int((self.width() - pm.width()) / 2), 8 + int((s - pm.height()) / 2), pm)
+            pm = fit_preview(self.pix, s)
+            shown = pm.deviceIndependentSize()
+            p.drawPixmap(int((self.width() - shown.width()) / 2), 8 + int((s - shown.height()) / 2), pm)
         p.setPen(QColor(C["text"] if self.isChecked() else C["dim"]))
         f = QFont(self.font())
         f.setPixelSize(11)
@@ -15922,6 +16445,12 @@ def bubble_preview(bubble, color=None, shape=None):
     finally:
         bubble.color_key, bubble.shape, bubble.show_count = keep
         bubble.update()
+
+
+def fit_preview(pix, size):
+    """A bubble_preview picture scaled to `size` points: it has more pixels than points on a scaled screen."""
+    px = round(size * pix.devicePixelRatio())
+    return pix.scaled(px, px, Qt.KeepAspectRatio, Qt.SmoothTransformation)
 
 
 def tour_looks(bubble):
@@ -16015,8 +16544,9 @@ def _cloud(p, center, size, pix=None):
     """The user's own cloud (bubble_preview picture), or a plain round stand-in when there is none."""
     r = QRectF(center.x() - size / 2, center.y() - size / 2, size, size)
     if pix is not None and not pix.isNull():
-        pm = pix.scaled(int(size), int(size), Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        p.drawPixmap(QPointF(center.x() - pm.width() / 2, center.y() - pm.height() / 2), pm)
+        pm = fit_preview(pix, int(size))
+        shown = pm.deviceIndependentSize()
+        p.drawPixmap(QPointF(center.x() - shown.width() / 2, center.y() - shown.height() / 2), pm)
         return r
     p.save()
     p.setPen(QPen(QColor(C["border"]), 1))
@@ -16887,7 +17417,7 @@ TOUR_SLIDES = [
        scene_meetings, secs=8.5),
     _s("Meetings", "Changes sync both ways.",
        "Add or edit an event here or in Google Calendar. The other one updates.", scene_google,
-       note="\U0001F512 Your notes stay on this PC. Only your calendar talks to Google.", live="google", secs=9),
+       note="\U0001F512 Connect Google and your notes sync too, through your own Drive.", live="google", secs=9),
     _s("Meetings", "Check your camera before a call.",
        "The camera button on the meeting bar opens a private preview. Pick your camera, mic and speaker.",
        scene_camera, card=("Finding out on the call", "A private check, nothing sent"), secs=8.5),
@@ -17487,6 +18017,17 @@ class Coach(QObject):
         self.on_end(finished)
 
 
+def seg_css():
+    """The joined buttons of Segmented, for each window that shows one."""
+    return f"""QPushButton#seg {{ color: {C['dim']}; border: 1px solid {C['border']}; border-radius: 0;
+    padding: 5px 13px; font-size: 12px; background: transparent; }}
+QPushButton#seg[pos="first"] {{ border-top-left-radius: 6px; border-bottom-left-radius: 6px; }}
+QPushButton#seg[pos="last"] {{ border-top-right-radius: 6px; border-bottom-right-radius: 6px; }}
+QPushButton#seg:checked {{ color: white; border-color: {C['accent']}; background: {C['accent']}; }}
+QPushButton#seg:hover:!checked {{ background: {C['surface_hi']}; color: {C['text']}; }}
+"""
+
+
 def make_settings_style():
     """Settings as one page: paper all the way, Georgia italic headings, rows ruled like the list, flat controls."""
     return f"""
@@ -17526,13 +18067,7 @@ QPushButton#logHead:hover, QPushButton#logHead:focus {{ color: {C['accent_text']
 QLabel#value {{ color: {C['dim']}; font-size: 12px; min-width: 38px; }}
 QKeySequenceEdit, QLineEdit {{ background: {C['field']}; color: {C['text']}; border: 1px solid {C['border']};
     border-radius: 6px; padding: 3px 6px; }}
-QPushButton#seg {{ color: {C['dim']}; border: 1px solid {C['border']}; border-radius: 0;
-    padding: 5px 13px; font-size: 12px; background: transparent; }}
-QPushButton#seg[pos="first"] {{ border-top-left-radius: 6px; border-bottom-left-radius: 6px; }}
-QPushButton#seg[pos="last"] {{ border-top-right-radius: 6px; border-bottom-right-radius: 6px; }}
-QPushButton#seg:checked {{ color: white; border-color: {C['accent']}; background: {C['accent']}; }}
-QPushButton#seg:hover:!checked {{ background: {C['surface_hi']}; color: {C['text']}; }}
-QPushButton#act {{ color: {C['text']}; border: 1px solid {C['border']}; border-radius: 6px; padding: 5px 12px;
+{seg_css()}QPushButton#act {{ color: {C['text']}; border: 1px solid {C['border']}; border-radius: 6px; padding: 5px 12px;
     font-size: 12px; background: transparent; }}
 QPushButton#act:hover {{ border-color: {C['accent']}; color: {C['accent_text']}; }}
 QPushButton#act:pressed {{ background: {C['surface_hi']}; }}
@@ -17558,6 +18093,77 @@ class RuledGroup(QFrame):
         p = QPainter(self)
         for a, b in zip(rows, rows[1:]):
             p.fillRect(QRect(0, (a.bottom() + 1 + b.top()) // 2, self.width(), 1), QColor(C["border"]))
+
+
+def near_matches(query, names):
+    """The names holding every typed word, or a word close to it (a typo), best first."""
+    words = query.lower().split()
+    if not words:
+        return list(names)
+    found = []
+    for i, name in enumerate(names):
+        low = name.lower()
+        parts = re.findall(r"\w+", low)
+        score = 0
+        for w in words:
+            if w in low:
+                score += 2 if any(p.startswith(w) for p in parts) else 1
+            elif difflib.get_close_matches(w, parts, 1, 0.7):
+                score += 0.5
+            else:
+                break
+        else:
+            found.append((-score, i, name))
+    return [name for *_, name in sorted(found)]
+
+
+class NoWheelCombo(QComboBox):
+    """The mouse wheel scrolls the page, never the choice (like NoWheelSlider)."""
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.setFocusPolicy(Qt.StrongFocus)
+
+    def wheelEvent(self, e):
+        e.ignore()
+
+
+class SearchCombo(NoWheelCombo):
+    """A pick list you can also type into: exact words, parts of words or a near spelling find the item."""
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.NoInsert)
+        self.found = QStringListModel(self)
+        c = QCompleter(self.found, self)
+        c.setCompletionMode(QCompleter.UnfilteredPopupCompletion)
+        self.lineEdit().setCompleter(c)
+        c.activated[str].connect(self._pick)
+        self.lineEdit().textEdited.connect(self._search)
+        self.lineEdit().editingFinished.connect(self._settle)
+
+    def _names(self):
+        return [self.itemText(i) for i in range(self.count())]
+
+    def _search(self, text):
+        self.found.setStringList(near_matches(text, self._names()))
+        self.lineEdit().completer().complete()
+
+    def _pick(self, text):
+        i = self.findText(text)
+        if i >= 0:
+            self.setCurrentIndex(i)
+            self.setEditText(text)
+
+    def _settle(self):
+        """Enter or leaving the box: take the best match, or put the picked item back."""
+        text = self.lineEdit().text()
+        best = near_matches(text, self._names()) if text.strip() else []
+        if text != self.itemText(self.currentIndex()) and best:
+            self._pick(best[0])
+        else:
+            self.setEditText(self.itemText(self.currentIndex()))
 
 
 class NoWheelSlider(QSlider):
@@ -17953,13 +18559,13 @@ def ink_for(color):
 
 
 def calendar_events(rows, now, past_days=0):
-    """Pick busy timed events and all-day ones (marked "all_day"), not declined. Expanded recurring instances
-    arrive from Google."""
+    """Pick timed events (marked "free" when they don't block time) and all-day ones (marked "all_day"), not
+    declined. Expanded recurring instances arrive from Google."""
     events = []
     for row in rows:
         all_day = isinstance(row.get("start"), dict) and "date" in row["start"] and "dateTime" not in row["start"]
-        if row.get("status") == "cancelled" or (row.get("transparency") == "transparent" and not all_day):
-            continue  # holidays and birthdays are "free" but still belong on the day strip
+        if row.get("status") == "cancelled":
+            continue
         if any(a.get("self") and a.get("responseStatus") == "declined" for a in row.get("attendees", [])):
             continue
         try:
@@ -18001,7 +18607,12 @@ def calendar_events(rows, now, past_days=0):
                        "color_id": str(row.get("colorId") or ""),
                        "event_id": str(row.get("id") or ""),
                        "series_id": str(row.get("recurringEventId") or ""), "original_start": original,
-                       "all_day": all_day,
+                       "all_day": all_day, "free": row.get("transparency") == "transparent",
+                       # its own pop-up reminders, minutes before (none: the calendar's default)
+                       "reminders": sorted({int(o["minutes"]) for o in (row.get("reminders") or {}).get("overrides", [])
+                                            if isinstance(o, dict) and o.get("method") == "popup"
+                                            and str(o.get("minutes", "")).isdigit()}, reverse=True)
+                                    if not (row.get("reminders") or {}).get("useDefault", True) else [],
                        # you can move its times: your calendar allows writes and you made it, or guests may edit
                        "editable": row.get("_calendar_role") in ("owner", "writer")
                                    and bool((row.get("organizer") or {}).get("self") or row.get("guestsCanModify"))})
@@ -18234,8 +18845,7 @@ def calendar_ics_events(content, now, past_days=0, future_days=14):
             return
         all_day = (_ics_value(item, "DTSTART")[1].get("VALUE", "").upper() == "DATE"
                    or end - start >= timedelta(hours=24))
-        if _ics_value(item, "STATUS")[0] == "CANCELLED" or (_ics_value(item, "TRANSP")[0] == "TRANSPARENT"
-                                                            and not all_day):
+        if _ics_value(item, "STATUS")[0] == "CANCELLED":
             return
         title = _ics_text(_ics_value(item, "SUMMARY")[0]) or "Busy"
         conference = _ics_value(item, "X-GOOGLE-CONFERENCE")[0]
@@ -18250,7 +18860,8 @@ def calendar_ics_events(content, now, past_days=0, future_days=14):
         results.append({"title": title, "start": start, "end": end, "url": url,
                         "location": location, "details": event_details_text(description, limit=8192),
                         "join": bool(join_url), "event_color": calendar_ics_color(event_color), "repeat": repeat,
-                        "series_key": calendar_series_key(uid) if uid else "", "all_day": all_day})
+                        "series_key": calendar_series_key(uid) if uid else "", "all_day": all_day,
+                        "free": _ics_value(item, "TRANSP")[0] == "TRANSPARENT"})
 
     repeats = {}                    # uid: its rule in words, for the changed instances too
 
@@ -18306,6 +18917,30 @@ def calendar_ics_events(content, now, past_days=0, future_days=14):
     return sorted(results, key=lambda e: (e["start"], e["end"]))
 
 
+def in_parallel(work, items, workers=8):
+    """work(item) for every item, a few at a time; results in the same order, an exception in place of its result.
+    Daemon threads, not a ThreadPoolExecutor: that one makes quitting wait for a slow network."""
+    results = [None] * len(items)
+    todo = list(enumerate(items))[::-1]
+
+    def run():
+        while True:
+            try:
+                i, item = todo.pop()
+            except IndexError:
+                return
+            try:
+                results[i] = work(item)
+            except Exception as exc:
+                results[i] = exc
+    threads = [threading.Thread(target=run, daemon=True) for _ in range(min(workers, len(items)))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return results
+
+
 class GoogleCalendar(QObject):
     """Reads events (and adds them when signed in with Google). HTTP runs in threads, results come back by signal."""
     changed = Signal()
@@ -18318,6 +18953,9 @@ class GoogleCalendar(QObject):
         self.events = []
         self.recent_events = []
         self.all_day = []        # all-day events: only the agenda's day strip shows them
+        self.free = []           # timed events marked Free: only the agenda's grid shows them
+        self._loaded = {}        # calendar id: its events at the last update, so ticking it again shows them at once
+        self.loaded_at = None    # time.monotonic() of the last good update
         self.rules = {}          # (calendar id, series id): Google's repeat rule, read once
         self.reach = 14          # days loaded back and ahead; grows as the full calendar pages further (reach_to)
         self._feed_events = []
@@ -18388,15 +19026,25 @@ class GoogleCalendar(QObject):
         return [e for e in events if pin and e["end"] > now and event_pin_key(e) == pin]
 
     def _set_events(self, events, recent):
-        """Timed events feed the bar, cues and grid; all-day ones only the agenda's day strip."""
+        """Timed events feed the bar, cues and grid; all-day ones only the agenda's day strip, Free ones only
+        its grid."""
         self.all_day = [e for e in recent + events if e.get("all_day")]
-        self.events = [e for e in events if not e.get("all_day")]
-        self.recent_events = [e for e in recent if not e.get("all_day")]
+        self.free = [e for e in recent + events if e.get("free") and not e.get("all_day")]
+        self.events = [e for e in events if not e.get("all_day") and not e.get("free")]
+        self.recent_events = [e for e in recent if not e.get("all_day") and not e.get("free")]
 
     def _drop_events(self, gone):
         self.events = [e for e in self.events if not gone(e)]
         self.recent_events = [e for e in self.recent_events if not gone(e)]
         self.all_day = [e for e in self.all_day if not gone(e)]
+        self.free = [e for e in self.free if not gone(e)]
+        self._loaded = {i: [e for e in rows if not gone(e)] for i, rows in self._loaded.items()}
+
+    def _ticked(self):
+        """Ids of the Google calendars being shown."""
+        selected = self.store.settings.get("google_calendar_selected")
+        return set(selected) if selected is not None else {c["id"] for c in self.calendars
+                                                           if c.get("id") and c.get("selected", True)}
 
     def hide_event_series(self, event):
         key = event.get("series_key")
@@ -18665,7 +19313,7 @@ class GoogleCalendar(QObject):
             self.store.settings["google_calendar_auth"] = data
             self.store.settings.pop("google_calendar_feed", None)
             self.store.settings.pop("google_calendar_feeds", None)
-            self._feed_events = []
+            self._feed_events, self._loaded = [], {}
             self._set_events([], [])
             self.store.save()
             self.status = "Connected. Loading meetings..."
@@ -18711,6 +19359,7 @@ class GoogleCalendar(QObject):
                     if not event.get("source_event_color"):
                         event["event_color"] = event["calendar_color"]
             self._sync_feed_views()
+            self.loaded_at = time.monotonic()
             self.status = (f"Couldn't update {failures} calendar{'s' if failures != 1 else ''}. Try Refresh now."
                            if failures else "Connected. No upcoming timed events in the next 14 days."
                            if not self.events else "Connected. Events are up to date.")
@@ -18721,12 +19370,24 @@ class GoogleCalendar(QObject):
             self.status = data or "Couldn't add this calendar."
             self.changed.emit()
         elif kind == "events":
-            self.calendars, all_events = data
+            self.calendars, all_events, *failed = data
+            failed = failed[0] if failed else {}        # id: name of each calendar that didn't load
             hidden = set(self.store.settings.get("google_calendar_hidden_series") or [])
             now = datetime.now().astimezone()
-            self._set_events([e for e in all_events if e["end"] > now and e.get("series_key") not in hidden],
-                             [e for e in all_events if e["end"] <= now and e.get("series_key") not in hidden])
-            self.status = ("Connected. No timed meetings in the next 14 days." if not self.events
+            if failed:              # like the private links: it keeps only the event pinned to the bar
+                all_events = sorted(all_events + [e for e in self._pinned(self.events + self.all_day + self.free)
+                                                  if e.get("calendar_id") in failed],
+                                    key=lambda e: (e["start"], e["end"]))
+                self.retry.start()
+            all_events = [e for e in all_events if e.get("series_key") not in hidden]
+            self._set_events([e for e in all_events if e["end"] > now], [e for e in all_events if e["end"] <= now])
+            ticked = self._ticked()
+            self._loaded = {i: rows for i, rows in self._loaded.items() if i not in ticked}
+            for e in all_events:
+                self._loaded.setdefault(e.get("calendar_id"), []).append(e)
+            self.loaded_at = time.monotonic()
+            self.status = (f"Couldn't update {', '.join(failed.values())}. Trying again soon." if failed else
+                           "Connected. No timed meetings in the next 14 days." if not self.events
                            else "Connected. Meetings are up to date.")
             self.poll.start()
             self.events_updated.emit()
@@ -18734,7 +19395,8 @@ class GoogleCalendar(QObject):
         elif kind == "error":
             self.status = data or "Couldn't update Google Calendar."
             # never present an old meeting as a fresh one, except the one you pinned to the bar, till it ends
-            self._set_events(self._pinned(self.events + self.all_day), [])
+            self._set_events(self._pinned(self.events + self.all_day + self.free), [])
+            self._loaded = {}
             if self.connected:
                 self.poll.start()
                 self.retry.start()
@@ -18780,55 +19442,69 @@ class GoogleCalendar(QObject):
         def fetch():
             try:
                 access = calendar_access(auth)
-                calendars = calendar_pages("/users/me/calendarList", access,
-                                           {"maxResults": 250, "showHidden": "false"})
+                api = "https://www.googleapis.com/calendar/v3"
+                calendars, palette = in_parallel(lambda job: job(), [
+                    lambda: calendar_pages("/users/me/calendarList", access, {"maxResults": 250, "showHidden": "false"}),
+                    lambda: calendar_json(api + "/colors", token=access).get("event", {})])
+                if isinstance(calendars, Exception):
+                    raise calendars
+                if isinstance(palette, Exception):
+                    palette = {}
                 calendars = [c for c in calendars if not c.get("hidden")]
                 for c in calendars:
                     old = str(c.get("backgroundColor") or "").lower()
                     c["backgroundColor"] = GOOGLE_CALENDAR_COLORS.get(old, c.get("backgroundColor"))
-                ids = [c["id"] for c in calendars if (c.get("selected", True) if selected is None
-                                                       else c.get("id") in selected)]
-                try:
-                    palette = calendar_json("https://www.googleapis.com/calendar/v3/colors",
-                                            token=access).get("event", {})
-                except Exception:
-                    palette = {}
+                shown = [c for c in calendars if (c.get("selected", True) if selected is None
+                                                  else c.get("id") in selected)]
                 now = datetime.now(timezone.utc)
                 params = {"singleEvents": "true", "orderBy": "startTime", "maxResults": 250,
                           "timeMin": (now - timedelta(days=reach)).isoformat(),
                           "timeMax": (now + timedelta(days=reach)).isoformat()}
-                rows = []
-                for calendar_id in ids:
-                    path = "/calendars/" + urllib.parse.quote(calendar_id, safe="") + "/events"
-                    source = next(c for c in calendars if c["id"] == calendar_id)
-                    try:
-                        metadata = calendar_json("https://www.googleapis.com/calendar/v3" +
-                                                 "/calendars/" + urllib.parse.quote(calendar_id, safe=""),
-                                                 token=access)
-                        labels = {str(label.get("id")): label.get("backgroundColor")
-                                  for label in metadata.get("labelProperties", {}).get("eventLabels", [])
-                                  if isinstance(label, dict) and label.get("id")}
-                    except Exception:
-                        labels = {}
-                    for row in calendar_pages(path, access, params):
-                        row["_calendar_id"] = calendar_id
-                        row["_calendar_name"] = str(source.get("summaryOverride") or source.get("summary") or "Calendar")
+
+                def path(calendar_id):
+                    return "/calendars/" + urllib.parse.quote(calendar_id, safe="")
+
+                def read_labels(source):
+                    metadata = calendar_json(api + path(source["id"]), token=access)
+                    return {str(label.get("id")): label.get("backgroundColor")
+                            for label in metadata.get("labelProperties", {}).get("eventLabels", [])
+                            if isinstance(label, dict) and label.get("id")}
+
+                def read_rule(series):
+                    master = calendar_json(api + path(series[0]) + "/events/" + urllib.parse.quote(series[1], safe="")
+                                           + "?fields=recurrence", token=access)
+                    return next((r for r in master.get("recurrence", []) if r.startswith("RRULE:")), "")
+
+                # every ticked calendar at once: one after another took seconds
+                loaded = in_parallel(lambda job: job[0](job[1]),
+                                     [(lambda c: calendar_pages(path(c["id"]) + "/events", access, params), c)
+                                      for c in shown] + [(read_labels, c) for c in shown])
+                rows, failed = [], {}
+                for source, found, labels in zip(shown, loaded, loaded[len(shown):]):
+                    name = str(source.get("summaryOverride") or source.get("summary") or "Calendar")
+                    if isinstance(found, Exception):
+                        failed[source["id"]] = name
+                        if len(failed) == len(shown):
+                            raise found
+                        continue
+                    for row in found:
+                        row["_calendar_id"] = source["id"]
+                        row["_calendar_name"] = name
                         row["_calendar_color"] = calendar_color(source.get("backgroundColor"))
                         row["_calendar_role"] = source.get("accessRole", "")
-                        row["_event_color"] = google_event_color(row, palette, labels, row["_calendar_color"])
-                        series = (calendar_id, row.get("recurringEventId"))
-                        if series[1] and series not in self.rules:
-                            try:
-                                master = calendar_json("https://www.googleapis.com/calendar/v3" + path + "/" +
-                                                       urllib.parse.quote(series[1], safe="") + "?fields=recurrence",
-                                                       token=access)
-                                rule = next((r for r in master.get("recurrence", []) if r.startswith("RRULE:")), "")
-                                self.rules[series] = rule
-                            except Exception:
-                                pass        # the card says just "Repeats"; tried again next update
-                        row["_rule"] = self.rules.get(series, "")
+                        row["_event_color"] = google_event_color(row, palette, {} if isinstance(labels, Exception)
+                                                                 else labels, row["_calendar_color"])
                         rows.append(row)
-                self._finished.emit((generation, "events", (calendars, calendar_events(rows, now.astimezone(), past_days=reach))))
+                unread = list(dict.fromkeys((row["_calendar_id"], row["recurringEventId"]) for row in rows
+                                            if row.get("recurringEventId")
+                                            and (row["_calendar_id"], row["recurringEventId"]) not in self.rules))
+                for series, rule in zip(unread, in_parallel(read_rule, unread)):
+                    if not isinstance(rule, Exception):     # else the card says just "Repeats"; tried again next update
+                        self.rules[series] = rule
+                for row in rows:
+                    row["_rule"] = self.rules.get((row["_calendar_id"], row.get("recurringEventId")), "")
+                self._finished.emit((generation, "events", (
+                    calendars, calendar_events(rows, now.astimezone(), past_days=reach), failed)))
             except Exception as exc:
                 self._finished.emit((generation, "error", str(exc)))
         threading.Thread(target=fetch, daemon=True).start()
@@ -18838,15 +19514,23 @@ class GoogleCalendar(QObject):
         """Signed in with Google (not a private link), so events can be added from PTT."""
         return self.connected and not self.feed_connected
 
-    def add_event(self, title, start, minutes=30, description="", calendar_id="primary", color=""):
-        """Add a timed event to one Google calendar in a thread, then reload. color is a Google colorId."""
+    def add_event(self, title, start, minutes=30, description="", calendar_id="primary", color="", reminders=None,
+                  all_day=False):
+        """Add a timed event to one Google calendar in a thread, then reload. color is a Google colorId; reminders
+        are minutes before for pop-ups (Google's and Headroom's), none keeps the calendar's default."""
         auth = dict(self.store.settings.get("google_calendar_auth") or {})
         body = {"summary": title, "start": {"dateTime": start.isoformat()},
                 "end": {"dateTime": (start + timedelta(minutes=minutes)).isoformat()}}
+        if all_day:         # dates, the end one past the last day (Google's end date is exclusive)
+            body["start"] = {"date": start.date().isoformat()}
+            body["end"] = {"date": (start.date() + timedelta(days=max(1, minutes // (24 * 60)))).isoformat()}
         if description:
             body["description"] = description
         if color:
             body["colorId"] = color
+        if reminders:
+            body["reminders"] = {"useDefault": False,
+                                 "overrides": [{"method": "popup", "minutes": int(m)} for m in reminders[:5]]}
         url = ("https://www.googleapis.com/calendar/v3/calendars/" + urllib.parse.quote(calendar_id or "primary", safe="")
                + "/events")
 
@@ -18886,7 +19570,7 @@ class GoogleCalendar(QObject):
         if scope != "This event" and event.get("series_id"):
             self._move_series(event, start, end, scope)
             return
-        for e in [event] + self.events + self.recent_events:
+        for e in [event] + self.events + self.recent_events + self.free:
             if e is event or (e.get("event_id") == event["event_id"] and e.get("calendar_id") == event["calendar_id"]):
                 e["start"], e["end"] = start, end
         self.events_updated.emit()
@@ -18896,7 +19580,7 @@ class GoogleCalendar(QObject):
     def _move_series(self, event, start, end, scope):
         shift, length = start.replace(tzinfo=None) - event["start"].replace(tzinfo=None), end - start
         cutoff, original = event["start"], event.get("original_start") or event["start"]
-        moving = {id(e): e for e in [event] + self.events + self.recent_events
+        moving = {id(e): e for e in [event] + self.events + self.recent_events + self.free
                   if e is event or (e.get("series_id") == event["series_id"] and
                                     e.get("calendar_id") == event["calendar_id"] and
                                     (scope == "All events" or e["start"] >= cutoff))}
@@ -18953,7 +19637,7 @@ class GoogleCalendar(QObject):
             self._drop_events(same)
         else:
             hex_color = next((h for c, _, h in GOOGLE_EVENT_COLORS if c == color), None)
-            for e in [event] + self.events + self.recent_events + self.all_day:
+            for e in [event] + self.events + self.recent_events + self.all_day + self.free:
                 if same(e) and title is not None:
                     e["title"] = title
                 if same(e) and color is not None:
@@ -18989,12 +19673,26 @@ class GoogleCalendar(QObject):
             self.busy = False
         self.refresh()
 
+    def freshen(self):
+        """The calendar was opened: check for new events in the background, unless they just came in."""
+        if self.loaded_at is not None and time.monotonic() - self.loaded_at > 30:
+            self.refresh()
+
     def choose_calendars(self, ids):
+        """Shown at once: an unticked calendar's events go, a ticked one's last known events come back while
+        Google is asked for new ones."""
+        added = set(ids) - self._ticked()
         self.store.settings["google_calendar_selected"] = list(ids)
         self.store.save()
-        self._drop_events(lambda e: e.get("calendar_id") not in ids)
+        now = datetime.now().astimezone()
+        shown = sorted([e for e in self.recent_events + self.events + self.all_day + self.free
+                        if e.get("calendar_id") in ids and e.get("calendar_id") not in added] +
+                       [e for i in added for e in self._loaded.get(i, [])], key=lambda e: (e["start"], e["end"]))
+        self._set_events([e for e in shown if e["end"] > now], [e for e in shown if e["end"] <= now])
         self.events_updated.emit()
         self.changed.emit()
+        if not added and not self.busy:
+            return                  # only unticked: nothing to ask Google
         if self.busy:
             self.generation += 1
             self.busy = False
@@ -19010,7 +19708,7 @@ class GoogleCalendar(QObject):
         self.store.save()
         self.busy = False
         self._set_events([], [])
-        self.calendars, self._feed_events = [], []
+        self.calendars, self._feed_events, self._loaded, self.loaded_at = [], [], {}, None
         self.status = "Google Calendar disconnected."
         self.events_updated.emit()
         self.changed.emit()
@@ -19093,7 +19791,8 @@ def meeting_note_line(stage, event, now):
         left = max(1, math.ceil((event["end"] - now).total_seconds() / 60))
         return f"{left} min left · ends {clock_text(event['end'])}"
     left = max(1, math.ceil((event["start"] - now).total_seconds() / 60))
-    return f"In {left} min · {clock_text(event['start'])}"
+    return f"In {left} min · {clock_text(event['start'])}" if left < 60 else \
+        f"In {reminder_text(left).replace(' day', 'd').rstrip('s')} · {clock_text(event['start'])}"
 
 
 class MeetingNotice(QWidget):
@@ -19360,17 +20059,147 @@ def parse_span(text):
     return minutes if 0 < minutes < 24 * 60 else None
 
 
+REMINDER_PRESETS = (3, 15, 24 * 60)      # the pills on the new event card, in minutes before
+
+
+def reminder_text(minutes):
+    """3 -> '3 min', 90 -> '1h 30m', 1440 -> '1 day', 1620 -> '1d 3h'."""
+    if minutes < 60:
+        return f"{minutes} min"
+    days, rest = divmod(minutes, 1440)
+    if days and not rest:
+        return f"{days} day" + ("s" if days > 1 else "")
+    hours, mins = divmod(rest, 60)
+    return " ".join(p for p in (f"{days}d" if days else "", f"{hours}h" if hours else "",
+                                f"{mins}m" if mins else "") if p)
+
+
+def parse_reminder(text, start):
+    """'45', '45m', '2h', '1h 30m', '2d', '1 week', or a day and a clock time: '1d 9am' is 9 AM the day before
+    `start`. Minutes before `start` (0 to 4 weeks, Google's limit), else None."""
+    t = text.lower().replace(",", " ")
+    clock = re.search(r"(?:\bat\s*)?(\d{1,2})(?::(\d\d))?\s*([ap])\.?m\.?", t)
+    if clock:
+        t = t[:clock.start()] + " " + t[clock.end():]
+    parts = re.findall(r"(\d+(?:\.\d+)?)\s*([a-z]*)", t)
+    if re.sub(r"(\d+(?:\.\d+)?)\s*[a-z]*|\bbefore\b|\s", "", t) or not (parts or clock):
+        return None
+    total = 0.0
+    for n, unit in parts:
+        per = {"w": 10080, "d": 1440, "h": 60, "m": 1, "": 1}.get(unit[:1])
+        if per is None or (unit[:1] == "m" and unit.startswith("mo")):
+            return None
+        total += float(n) * per
+    if clock:
+        if not 1 <= int(clock.group(1)) <= 12 or int(clock.group(2) or 0) > 59:
+            return None
+        hour = int(clock.group(1)) % 12 + (12 if clock.group(3) == "p" else 0)
+        at = (start - timedelta(days=int(total // 1440))).replace(hour=hour, minute=int(clock.group(2) or 0),
+                                                                  second=0, microsecond=0)
+        total = (start - at).total_seconds() / 60
+    minutes = round(total)
+    return minutes if 0 <= minutes <= 40320 else None
+
+
+class ReminderEdit(QLineEdit):
+    """The Custom pill's box: Enter adds the time here instead of saving the whole card."""
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.returnPressed.emit()
+            return
+        if e.key() == Qt.Key_Escape:
+            self.clear()
+            self.hide()
+            return
+        super().keyPressEvent(e)
+
+
+class ReminderPills(QWidget):
+    """When to be reminded, as pills: 3 min, 15 min, 1 day, and + Custom (type 45m, 2h, 2d, or 1d 9am for 9 AM
+    the day before). Click to toggle; none picked keeps the calendar's own default. Up to 5 (Google's limit)."""
+
+    def __init__(self, start, parent=None):
+        super().__init__(parent)
+        self.start = start                 # a function: the event's start, for '1d 9am'
+        self.row = QHBoxLayout(self)
+        self.row.setContentsMargins(0, 0, 0, 0)
+        self.row.setSpacing(5)
+        bell = QLabel("Remind", self)
+        bell.setObjectName("askDim")
+        self.row.addWidget(bell)
+        self.pills = {}
+        for minutes in REMINDER_PRESETS:
+            self.add(minutes, checked=False)
+        self.custom_btn = QPushButton("+ Custom", self)
+        self.custom_btn.setObjectName("remPill")
+        self.custom_btn.setCursor(Qt.PointingHandCursor)
+        self.custom_btn.setToolTip("Any time before: 45m, 2h, 2d, or 1d 9am")
+        self.custom_btn.clicked.connect(self._ask)
+        self.row.addWidget(self.custom_btn)
+        self.edit = ReminderEdit(self)
+        self.edit.setPlaceholderText("45m, 2d, 1d 9am")
+        self.edit.setAccessibleName("Custom reminder")
+        self.edit.setFixedWidth(120)
+        self.edit.returnPressed.connect(self._take)
+        self.edit.hide()
+        self.row.addWidget(self.edit)
+        self.row.addStretch(1)
+
+    def add(self, minutes, checked=True, label=""):
+        if minutes not in self.pills:
+            pill = QPushButton(label or reminder_text(minutes), self)
+            pill.setObjectName("remPill")
+            pill.setCheckable(True)
+            pill.setCursor(Qt.PointingHandCursor)
+            pill.setAccessibleName(f"Remind {reminder_text(minutes)} before")
+            pill.toggled.connect(self._cap)
+            self.pills[minutes] = pill
+            self.row.insertWidget(1 + sorted(self.pills).index(minutes), pill)
+        self.pills[minutes].setChecked(checked)
+
+    def _cap(self, on):
+        if on and len(self.value()) > 5:
+            self.sender().setChecked(False)
+
+    def _ask(self):
+        self.edit.show()
+        self.edit.setFocus()
+
+    def _take(self):
+        start = self.start()
+        minutes = parse_reminder(self.edit.text(), start)
+        if minutes is None:
+            self.edit.selectAll()
+            return
+        label = ""
+        if re.search(r"\d\s*[ap]\.?m", self.edit.text().lower()):     # a clock time: say it, not '1d 5h'
+            at = start - timedelta(minutes=minutes)
+            days = (start.date() - at.date()).days
+            label = f"{days}d, {clock_text(at)}" if days else clock_text(at)
+        self.add(minutes, label=label)
+        self.edit.clear()
+        self.edit.hide()
+
+    def value(self):
+        return sorted((m for m, p in self.pills.items() if p.isChecked()), reverse=True)
+
+
 class WhenRow(QWidget):
     """Day, start and end in one row: pick from the lists (every 15 minutes) or type a time (3:20 pm, 1520). The
-    end also takes a length (1h 20m, 90 min); a time without am or pm is the next one after the start."""
+    end also takes a length (1h 20m, 90 min); a time without am or pm is the next one after the start. Under it,
+    two pills: All day (no times; with Ends another day, every day from the first to the last) and Ends another
+    day (an end day and an end time of its own, for an event over midnight or over several days)."""
 
     STEP = 15
 
     def __init__(self, start, minutes, parent=None):
         super().__init__(parent)
-        row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(6)
+        row = QHBoxLayout()
         row.setSpacing(6)
+        outer.addLayout(row)
         self.day_box, self.start_box, self.end_box = DropBox(self), DropBox(self), DropBox(self, short=True)
         for box, name in ((self.day_box, "Day"), (self.start_box, "Starts. Pick or type a time"),
                           (self.end_box, "Ends. Pick, or type a time or a length like 1h 20m")):
@@ -19403,10 +20232,75 @@ class WhenRow(QWidget):
         self.end_box.view().setMinimumWidth(self.end_box.view().sizeHintForColumn(0) + 24)   # the list keeps lengths
         to = QLabel("to", self)
         to.setObjectName("askDim")
+        self.end_day_box, self.end_clock_box = DropBox(self), DropBox(self)
+        self.end_day_box.setAccessibleName("End day")
+        self.end_clock_box.setAccessibleName("End time")
+        self.end_clock_box.setToolTip("Ends. Pick or type a time")
+        for i in range(self.day_box.count()):
+            self.end_day_box.addItem(self.day_box.itemText(i), self.day_box.itemData(i))
+        for m in range(0, 24 * 60, self.STEP):
+            self.end_clock_box.addItem(clock_text(datetime(2000, 1, 1, m // 60, m % 60)), m)
+        self.end_clock_box.setEditable(True)
+        self.end_clock_box.setInsertPolicy(QComboBox.NoInsert)
+        self.end_clock_box.setCompleter(None)
+        self.end_clock_box.setStyleSheet("QComboBox QLineEdit { border: none; background: transparent; padding: 0; }")
+        self.end_clock_box.lineEdit().editingFinished.connect(self._typed_end_clock)
+        self.day_box.currentIndexChanged.connect(self._keep_order)
         row.addWidget(self.day_box, 3)
         row.addWidget(self.start_box, 2)
         row.addWidget(to)
         row.addWidget(self.end_box, 2)
+        row.addWidget(self.end_day_box, 3)
+        row.addWidget(self.end_clock_box, 2)
+        self.end_day_box.hide()
+        self.end_clock_box.hide()
+        pills = QHBoxLayout()
+        pills.setSpacing(5)
+        self.all_day_btn, self.multi_btn = QPushButton("All day", self), QPushButton("Ends another day", self)
+        for b in (self.all_day_btn, self.multi_btn):
+            b.setObjectName("remPill")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.toggled.connect(self._mode)
+            pills.addWidget(b)
+        pills.addStretch(1)
+        outer.addLayout(pills)
+        self.to_label = to
+
+    def _mode(self):
+        """Show the boxes the pills ask for. Turning on Ends another day starts it at the same end, next day for
+        all day ones."""
+        all_day, multi = self.all_day_btn.isChecked(), self.multi_btn.isChecked()
+        if multi and self.sender() is self.multi_btn:
+            end = self.start() + timedelta(minutes=self.length)
+            day = max(end.date(), self.start().date() + timedelta(days=1 if all_day else 0))
+            self.end_day_box.setCurrentIndex(max(0, self.end_day_box.findData(day.toordinal())))
+            self.end_clock_box.setCurrentIndex(max(0, self.end_clock_box.findData(end.hour * 60 + end.minute
+                                                                                   - end.minute % self.STEP)))
+        self.start_box.setVisible(not all_day)
+        self.end_box.setVisible(not all_day and not multi)
+        self.end_day_box.setVisible(multi)
+        self.end_clock_box.setVisible(multi and not all_day)
+        self.to_label.setVisible(multi or not all_day)
+
+    def _keep_order(self):
+        """The end day is never before the first day."""
+        if self.end_day_box.currentData() is not None and self.end_day_box.currentData() < self.day_box.currentData():
+            self.end_day_box.setCurrentIndex(self.end_day_box.findData(self.day_box.currentData()))
+
+    def _typed_end_clock(self):
+        hm = parse_clock(self.end_clock_box.currentText())
+        m = hm[0] * 60 + hm[1] if hm else self.end_clock_box.currentData()
+        i = self.end_clock_box.findData(m)
+        if i < 0:
+            i = next((k for k in range(self.end_clock_box.count()) if self.end_clock_box.itemData(k) > m),
+                     self.end_clock_box.count())
+            self.end_clock_box.insertItem(i, clock_text(datetime(2000, 1, 1, m // 60, m % 60)), m)
+        self.end_clock_box.setCurrentIndex(i)
+        self.end_clock_box.setEditText(self.end_clock_box.itemText(i))
+
+    def all_day(self):
+        return self.all_day_btn.isChecked()
 
     def fill_end(self):
         """End times after the start, each with its length, keeping the length you had."""
@@ -19456,13 +20350,25 @@ class WhenRow(QWidget):
         """Take what is typed but not yet left (Enter goes straight to Save)."""
         self._typed_start()
         self._typed_end()
+        if self.multi_btn.isChecked():
+            self._typed_end_clock()
 
     def start(self):
         d, m = datetime.fromordinal(self.day_box.currentData()), self.start_box.currentData()
+        if self.all_day():
+            m = 0
         return datetime(d.year, d.month, d.day, m // 60, m % 60).astimezone()
 
     def minutes(self):
-        return self.length
+        """How long: the length, or to the end day and time; all day counts whole days (24 h each). 0 or less
+        when the end is not after the start."""
+        if not self.multi_btn.isChecked():
+            return 24 * 60 if self.all_day() else self.length
+        d = datetime.fromordinal(self.end_day_box.currentData())
+        if self.all_day():
+            return ((d.date() - self.start().date()).days + 1) * 24 * 60
+        m = self.end_clock_box.currentData()
+        return round((datetime(d.year, d.month, d.day, m // 60, m % 60).astimezone() - self.start()).total_seconds() / 60)
 
 
 def call_provider(url):
@@ -20039,6 +20945,211 @@ class EventPeek(QObject):
         self.card.open_at(at)
 
 
+WEATHER_GEO = "https://geocoding-api.open-meteo.com/v1/search"
+WEATHER_API = "https://api.open-meteo.com/v1/forecast"
+US_STATES = dict(pair.split("=") for pair in (
+    "AL=Alabama,AK=Alaska,AZ=Arizona,AR=Arkansas,CA=California,CO=Colorado,CT=Connecticut,DE=Delaware,"
+    "DC=District of Columbia,FL=Florida,GA=Georgia,HI=Hawaii,ID=Idaho,IL=Illinois,IN=Indiana,IA=Iowa,KS=Kansas,"
+    "KY=Kentucky,LA=Louisiana,ME=Maine,MD=Maryland,MA=Massachusetts,MI=Michigan,MN=Minnesota,MS=Mississippi,"
+    "MO=Missouri,MT=Montana,NE=Nebraska,NV=Nevada,NH=New Hampshire,NJ=New Jersey,NM=New Mexico,NY=New York,"
+    "NC=North Carolina,ND=North Dakota,OH=Ohio,OK=Oklahoma,OR=Oregon,PA=Pennsylvania,RI=Rhode Island,"
+    "SC=South Carolina,SD=South Dakota,TN=Tennessee,TX=Texas,UT=Utah,VT=Vermont,VA=Virginia,WA=Washington,"
+    "WV=West Virginia,WI=Wisconsin,WY=Wyoming").split(","))
+
+
+def weather_json(url, query):
+    request = urllib.request.Request(url + "?" + urllib.parse.urlencode(query), headers={"User-Agent": APP_NAME})
+    with urllib.request.urlopen(request, timeout=12) as response:
+        return json.loads(response.read(4 * 1024 * 1024).decode("utf-8"))
+
+
+def weather_place(city):
+    """(label, latitude, longitude) for a typed place such as "San Marcos, TX", "Dhaka" or "Paris, France", or
+    None. The part after the comma (a US state, a region or a country) picks between towns of the same name."""
+    name, _, near = city.partition(",")
+    rows = weather_json(WEATHER_GEO, {"name": name.strip(), "count": 10, "language": "en",
+                                      "format": "json"}).get("results") or []
+    near = near.strip().lower()
+    state = {v: k for k, v in US_STATES.items()}
+
+    def fits(r):
+        tags = [str(r.get(k) or "").lower() for k in ("admin1", "country", "country_code")]
+        tags.append(state.get(r.get("admin1"), "").lower() if r.get("country_code") == "US" else "")
+        return not near or near in tags or (len(near) >= 3 and any(t.startswith(near) for t in tags))
+    r = next((r for r in rows if fits(r)), None)
+    if not r:
+        return None
+    where = state.get(r.get("admin1")) if r.get("country_code") == "US" else r.get("country")
+    return (f"{r['name']}, {where}" if where else r["name"]), float(r["latitude"]), float(r["longitude"])
+
+
+def weather_forecast(lat, lon):
+    """Open-Meteo's 16 day forecast, in Celsius: {"hours": {hour number since 1970: (temp, rain %, uv)},
+    "days": {date at the place: {"code", "high", "low", "uv", "rain", "sunrise", "sunset"}}}. Times come as Unix
+    seconds, so a place in another time zone still lines up with this computer's clock. Any value can be None."""
+    data = weather_json(WEATHER_API, {
+        "latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "timezone": "auto", "timeformat": "unixtime",
+        "forecast_days": 16, "hourly": "temperature_2m,precipitation_probability,uv_index",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,"
+                 "precipitation_probability_max"})
+    h, d, shift = data["hourly"], data["daily"], int(data.get("utc_offset_seconds") or 0)
+    hours = {int(t) // 3600: row for t, *row in zip(h["time"], h["temperature_2m"], h["precipitation_probability"],
+                                                     h["uv_index"])}
+    days = {}
+    for t, code, high, low, rise, sets, uv, rain in zip(
+            d["time"], d["weather_code"], d["temperature_2m_max"], d["temperature_2m_min"], d["sunrise"],
+            d["sunset"], d["uv_index_max"], d["precipitation_probability_max"]):
+        stamp = (lambda s: datetime.fromtimestamp(int(s)).astimezone() if s else None)
+        days[(datetime(1970, 1, 1) + timedelta(seconds=int(t) + shift)).date()] = dict(
+            code=code, high=high, low=low, uv=uv, rain=rain, sunrise=stamp(rise), sunset=stamp(sets))
+    return {"hours": hours, "days": days}
+
+
+def weather_kind(code):
+    """The line icon for a WMO weather code."""
+    code = int(code or 0)
+    return ("sun" if code <= 1 else "partcloud" if code == 2 else "storm" if code >= 95 else
+            "snow" if 71 <= code <= 77 or code in (85, 86) else "rain" if code >= 51 else "cloud")
+
+
+def weather_temp(celsius, settings):
+    if celsius is None:
+        return "–"
+    f = settings.get("weather_unit", "F") != "C"
+    return f"{round(celsius * 9 / 5 + 32 if f else celsius)}°"
+
+
+def uv_color(uv):
+    uv = uv or 0
+    return "#639922" if uv < 3 else "#EF9F27" if uv < 6 else "#D85A30" if uv < 8 else "#E24B4A" if uv < 11 else "#7F77DD"
+
+
+@functools.lru_cache(maxsize=64)
+def weather_pixmap(kind, color, size=13):
+    return line_icon(kind, color, size).pixmap(size, size)
+
+
+def weather_line(p, x, cy, items, draw=True):
+    """Draw a row of weather bits left to right from x, centred on height cy, and return its width. Each item is
+    ("text", words, color), ("icon", kind, color) or ("dot", color). Bits sit 4 px apart; a "·" separates groups."""
+    fm = p.fontMetrics()
+    start = x
+    for n, item in enumerate(items):
+        if n:
+            x += 4
+        if item[0] == "text":
+            w = fm.horizontalAdvance(item[1])
+            if draw:
+                p.setPen(QColor(item[2]))
+                p.drawText(QRectF(x, cy - 10, w + 2, 20), Qt.AlignLeft | Qt.AlignVCenter, item[1])
+            x += w
+        elif item[0] == "icon":
+            if draw:
+                p.drawPixmap(QPointF(x, cy - 6.5), weather_pixmap(item[1], item[2]))
+            x += 13
+        else:
+            if draw:                                # a ring keeps a red dot seen on the red now chip
+                p.setPen(QPen(QColor(item[2]), 1) if len(item) > 2 else Qt.NoPen)
+                p.setBrush(QColor(item[1]))
+                p.drawEllipse(QPointF(x + 3.5, cy), 3.5, 3.5)
+            x += 7
+    return x - start
+
+
+def weather_bits(hour, settings, ink, dim, at=None, ring=None):
+    """The chip's run: time, temperature, UV, rain chance. Only the temperature is in `ink`."""
+    temp, rain, uv = hour
+    out = [("text", clock_text(at), dim), ("text", "·", dim)] if at else []
+    out.append(("text", weather_temp(temp, settings), ink))
+    if uv is not None:
+        dot = ("dot", uv_color(uv), ring) if ring else ("dot", uv_color(uv))
+        out += [("text", "·", dim), dot, ("text", f"UV {round(uv)}", dim)]
+    if rain is not None:
+        out += [("text", "·", dim), ("icon", "drop", dim), ("text", f"{round(rain)}%", dim)]
+    return out
+
+
+def weather_fit(p, items, room):
+    """Drop groups from the end (rain, then UV) until the run fits in `room` px."""
+    while len(items) > 1 and weather_line(p, 0, 0, items, draw=False) > room:
+        cut = max((n for n, i in enumerate(items) if i[:2] == ("text", "·")), default=len(items) - 1)
+        items = items[:cut]
+    return items
+
+
+def weather_chip(p, rect_x, cy, items, fill, border=None):
+    """A 20 px chip, radius 10, around a run of weather bits; returns its rect."""
+    w = weather_line(p, 0, 0, items, draw=False) + 16
+    rect = QRectF(rect_x, cy - 10, w, 20)
+    p.setPen(QPen(QColor(border), 1) if border else Qt.NoPen)
+    p.setBrush(QColor(fill))
+    p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 10, 10)
+    weather_line(p, rect.x() + 8, cy, items)
+    return rect
+
+
+class Weather(QObject):
+    """The forecast for the place typed in Settings > Calendar, from Open-Meteo (free, no key). Only that place
+    name and its coordinates leave the machine. Fetched in a thread at most once an hour (a failure tries again in
+    five minutes) and kept in memory."""
+    updated = Signal()
+    _done = Signal(object)
+
+    def __init__(self, store):
+        super().__init__()
+        self.store = store
+        self.data, self.key, self.at, self.busy, self.failed, self.missing = None, None, 0.0, False, False, False
+        self._done.connect(self._finish)
+
+    def city(self):
+        return str(self.store.settings.get("weather_city") or "").strip()
+
+    def place(self):
+        """The name the lookup found (San Marcos, TX), or what was typed."""
+        s = self.store.settings
+        return s.get("weather_place") if s.get("weather_place_for") == self.city() else self.city()
+
+    def ensure(self):
+        city = self.city()
+        if not city:
+            self.data, self.key = None, None
+            return
+        if self.busy or (self.key == city and time.time() - self.at < 3600):
+            return
+        s = self.store.settings
+        known = (s.get("weather_place"), s.get("weather_lat"), s.get("weather_lon")) \
+            if s.get("weather_place_for") == city and s.get("weather_lat") is not None else None
+        self.busy = True
+
+        def go():
+            try:
+                place = known or weather_place(city)
+                self._done.emit((city, place, weather_forecast(place[1], place[2]) if place else "missing"))
+            except Exception:
+                self._done.emit((city, None, None))         # offline: try again in five minutes
+        threading.Thread(target=go, daemon=True).start()
+
+    def _finish(self, result):
+        city, place, forecast = result
+        self.missing = forecast == "missing"                # no such place: the pin says so; try again in an hour
+        forecast = None if self.missing else forecast
+        self.busy, self.key, self.failed = False, city, forecast is None and not self.missing
+        self.at = time.time() - (3600 - 300 if self.failed else 0)
+        s = self.store.settings
+        if place and s.get("weather_place_for") != city:
+            s.update(weather_place_for=city, weather_place=place[0], weather_lat=place[1], weather_lon=place[2])
+            self.store.save()
+        self.data = forecast if city == self.city() else self.data
+        self.updated.emit()
+
+    def day(self, date):
+        return (self.data or {}).get("days", {}).get(date)
+
+    def hour(self, at):
+        row = (self.data or {}).get("hours", {}).get(int(at.timestamp()) // 3600)
+        return row if row and row[0] is not None else None
+
+
 class AgendaGrid(QWidget):
     """The 24-hour grid of the floating calendar: one column per day, events as colored blocks, a red line at
     now. Click (or right-click) an event for its card. Click empty space to add an
@@ -20067,6 +21178,7 @@ class AgendaGrid(QWidget):
         self.setAccessibleName("Calendar hours. Tab picks an event, Enter shows its details.")
         self.details = None
         self.peek = EventPeek(self, self)   # the hover card
+        self.hover_at = None                # (day column, quarter hour, mouse x): the weather readout's line
         self.setMinimumHeight(self.TOP * 2 + 24 * self.HOUR)
 
     def sizeHint(self):
@@ -20129,10 +21241,20 @@ class AgendaGrid(QWidget):
         p.setFont(small)
         line = QColor(C["border"])
         today = self.now.date()
+        weather, settings = self.agenda.weather, self.agenda.calendar.store.settings
+        suns = []
         for index, day in enumerate(self.days):
             col = self.col_rect(index)
             if day == today:
                 p.fillRect(col, veil(9))
+            sun = weather.day(day)
+            if sun and sun["sunrise"] and sun["sunset"]:      # night: a light wash before sunrise, after sunset
+                rise = max(0.0, min(self.height(), self.time_y(index, sun["sunrise"])))
+                sets = max(0.0, min(self.height(), self.time_y(index, sun["sunset"])))
+                p.fillRect(QRectF(col.x(), 0, col.width(), rise), veil(10))
+                p.fillRect(QRectF(col.x(), sets, col.width(), self.height() - sets), veil(10))
+                suns.append((col, rise - 9, "sunrise", sun["sunrise"]))
+                suns.append((col, sets + 9, "sunset", sun["sunset"]))
             p.setPen(QPen(line, 1))
             x = round(col.x()) + 0.5         # the middle of a pixel: a sharp 1 px line, not a 2 px smudge
             p.drawLine(QPointF(x, 0), QPointF(x, self.height()))
@@ -20144,6 +21266,15 @@ class AgendaGrid(QWidget):
                 p.setPen(QColor(C["dim"]))
                 label = datetime(2000, 1, 1, hour).strftime("%I %p").lstrip("0")
                 p.drawText(QRectF(0, y - 8, self.GUTTER - 10, 16), Qt.AlignRight | Qt.AlignVCenter, label)
+        weather_font = QFont(self.font())
+        weather_font.setPixelSize(12)
+        p.setFont(weather_font)
+        for col, cy, kind, at in suns:                  # under the events: an event over sunrise wins
+            items = [("icon", kind, C["dim"]), ("text", clock_text(at), C["dim"])]
+            if weather_line(p, 0, 0, items, draw=False) > col.width() - 12:
+                items = items[1:]                       # a narrow column: the time alone
+            weather_line(p, col.right() - 6 - weather_line(p, 0, 0, items, draw=False), cy, items)
+        p.setFont(small)
         dragging = self.drag and (self.drag["moved"] or self.drag["asking"])
         for n, (rect, e) in enumerate(self.blocks):
             if dragging and e is self.drag["event"]:
@@ -20193,6 +21324,30 @@ class AgendaGrid(QWidget):
             seal = QColor(C["accent"])          # now: a seal-red rule, with a short tick in the margin
             p.fillRect(QRectF(col.x(), y - 0.75, col.width() - 2, 1.5), seal)
             p.fillRect(QRectF(col.x() - 1, y - 4, 2.5, 8), seal)
+            hour = weather.hour(self.now)
+            if hour:                                    # the now chip: time, temperature, UV, rain
+                p.setFont(weather_font)
+                items = weather_fit(p, weather_bits(hour, settings, "#ffffff", "#ffffff", self.now, "#ffffff"),
+                                    col.width() - 26)
+                weather_chip(p, col.x() + 6, y, items, "#E24B4A")
+                p.setFont(small)
+        if self.hover_at and not dragging and self.hover_at[0] < len(self.days):
+            column, q, mouse_x = self.hover_at
+            at = self.quarter_time(column, q)
+            hour = weather.hour(at)
+            if hour:                                    # the hover readout: a dashed line and a chip above it
+                col, y = self.col_rect(column), round(self.hour_y(q / 4)) + 0.5
+                p.setPen(QPen(QColor(C["dim"]), 1, Qt.DashLine))
+                p.drawLine(QPointF(col.x() + 1, y), QPointF(col.right() - 2, y))
+                p.setFont(weather_font)
+                items = weather_fit(p, weather_bits(hour, settings, C["text"], C["dim"], at), col.width() - 12)
+                width = weather_line(p, 0, 0, items, draw=False) + 16
+                top = self.agenda.scroll.verticalScrollBar().value()
+                cy = y - 16 if y - 26 >= top + 2 else y + 16          # near the top of the view: below the line
+                # the half of the column away from the mouse, so the chip never sits under it
+                x = col.right() - 4 - width if mouse_x < col.center().x() else col.x() + 4
+                weather_chip(p, x, cy, items, C["surface"], C["toast_border"])
+                p.setFont(small)
         if dragging:
             start, end = self.drag_range()
             column, block = self.drag_column(), self.drag["rect"]
@@ -20310,6 +21465,7 @@ class AgendaGrid(QWidget):
                          "edge": edge}
             self.scroller.start()
         super().mousePressEvent(event)
+        event.accept()      # the grid's own: passed up, it would move the calendar window instead of drawing the event
 
     def _autoscroll(self):
         """While dragging near the top or bottom of the view, scroll it; faster the closer the mouse is."""
@@ -20343,6 +21499,7 @@ class AgendaGrid(QWidget):
                 self.setCursor(Qt.ClosedHandCursor)
             self.update()
             return
+        self.aim_weather(pos)
         n, hit, joining = self.block_at(pos), self.edge_at(pos), self.join_at(pos)
         self.setCursor(Qt.SizeVerCursor if hit and hit[1] != "move" and not joining else
                        Qt.OpenHandCursor if hit and not joining else
@@ -20361,13 +21518,24 @@ class AgendaGrid(QWidget):
 
     def leaveEvent(self, event):
         self.hovered = -1
+        self.hover_at = None
         self.peek.aim()
         self.update()
         super().leaveEvent(event)
 
+    def aim_weather(self, pos):
+        """Move the weather readout to the quarter hour under the mouse (None outside the day columns)."""
+        column = next((n for n in range(len(self.days)) if self.col_rect(n).contains(QPointF(pos))), -1)
+        at = (column, min(95, self.boundary_at(pos.y())), pos.x()) if column >= 0 else None
+        if at != self.hover_at:
+            self.hover_at = at
+            self.update()
+
     def wheelEvent(self, event):
         self.peek.hide()
         super().wheelEvent(event)
+        # the view scrolled under a still mouse: the readout follows it
+        QTimer.singleShot(0, lambda: self.underMouse() and self.aim_weather(self.mapFromGlobal(QCursor.pos())))
 
     def hideEvent(self, event):
         self.peek.hide()
@@ -20600,6 +21768,9 @@ class AgendaDays(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         today = self.grid.now.date()
         offset = self.grid.mapTo(self.window(), QPoint(0, 0)).x() - self.mapTo(self.window(), QPoint(0, 0)).x()
+        settings = self.grid.agenda.calendar.store.settings
+        weather_font = QFont(self.font())
+        weather_font.setPixelSize(12)
         for index, day in enumerate(self.grid.days):
             col = self.grid.col_rect(index).translated(offset, 0)
             is_today = day == today
@@ -20618,6 +21789,28 @@ class AgendaDays(QWidget):
             if is_today:                        # the seal under today's date
                 p.fillRect(QRectF(date.left(), 44, QFontMetrics(number).horizontalAdvance(str(day.day)), 2),
                            QColor(C["accent"]))
+            sun = self.grid.agenda.weather.day(day)
+            if sun:                             # right of the weekday: icon, high / low; right of the date: UV, rain
+                used = (QFontMetrics(serif_font(14)).horizontalAdvance(day.strftime("%a")),
+                        QFontMetrics(number).horizontalAdvance(str(day.day)))
+                p.setFont(weather_font)
+                dim = C["faint"] if past else C["dim"]
+                top = [("text", f"{weather_temp(sun['high'], settings)} / {weather_temp(sun['low'], settings)}",
+                        C["faint"] if past else C["text"])]
+                if sun["code"] is not None:
+                    top.insert(0, ("icon", weather_kind(sun["code"]), dim))
+                low = []
+                if sun["uv"] is not None:
+                    low += [("dot", uv_color(sun["uv"])), ("text", f"UV {round(sun['uv'])}", dim)]
+                if sun["rain"] is not None:
+                    low += [("text", "·", dim)] * bool(low) + [("icon", "drop", dim), ("text", f"{round(sun['rain'])}%", dim)]
+                for items, cy, room in ((top, 11, col.width() - 18 - used[0]), (low, 31, col.width() - 18 - used[1])):
+                    if items and weather_line(p, 0, 0, items, draw=False) > room and items[0][0] == "icon":
+                        items = items[1:]       # a narrow column drops the icon first
+                    items = weather_fit(p, items, room)
+                    width = weather_line(p, 0, 0, items, draw=False)
+                    if items and width <= room:
+                        weather_line(p, col.right() - 6 - width, cy, items)
         chip_font = QFont(self.font())
         chip_font.setPixelSize(11)
         chip_font.setWeight(QFont.DemiBold)
@@ -20661,7 +21854,11 @@ class EventDialog(QDialog):
             QPushButton#askOk:hover {{ background: {C['accent_hover']}; }}
             QToolButton#askClose {{ background: transparent; border: none; border-radius: 6px; padding: 4px;
                 min-width: 0; min-height: 0; }}
-            QToolButton#askClose:hover, QToolButton#askClose:focus {{ background: {C['surface_hi']}; }}""")
+            QToolButton#askClose:hover, QToolButton#askClose:focus {{ background: {C['surface_hi']}; }}
+            QPushButton#remPill {{ background: transparent; border: 1px solid {C['border']}; border-radius: 9px;
+                color: {C['dim']}; padding: 2px 10px; font-size: 12px; min-width: 0; min-height: 0; }}
+            QPushButton#remPill:hover {{ border-color: {C['dim']}; color: {C['text']}; }}
+            QPushButton#remPill:checked {{ background: {C['accent']}; border-color: {C['accent']}; color: white; }}""")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         inner = QFrame(self)
@@ -20707,6 +21904,8 @@ class EventDialog(QDialog):
         self.notes.setTabChangesFocus(True)
         self.notes.setFixedHeight(56)
         v.addWidget(self.notes)
+        self.reminders = ReminderPills(self.when.start, inner)
+        v.addWidget(self.reminders)
         self.calendar_box = DropBox(inner)
         self.calendar_box.setAccessibleName("Calendar")
         self.calendar_box.setToolTip("Which calendar it goes on")
@@ -20740,11 +21939,17 @@ class EventDialog(QDialog):
         self.when.commit()
         return {"title": title, "description": self.notes.toPlainText().strip(),
                 "calendar_id": self.calendar_box.currentData() or "primary", "color": self.color_row.value(),
-                "start": self.when.start(), "minutes": self.when.minutes()}
+                "start": self.when.start(), "minutes": self.when.minutes(), "reminders": self.reminders.value(),
+                "all_day": self.when.all_day()}
 
     def _save(self):
-        if self.value() is None:
+        answer = self.value()
+        if answer is None:
             self.field.setFocus()
+            return
+        if answer["minutes"] <= 0:          # ends before it starts: point at the end
+            self.when.end_clock_box.setFocus()
+            self.when.end_clock_box.lineEdit().selectAll()
             return
         self.accept()
 
@@ -20816,6 +22021,7 @@ class CalendarAgenda(QWidget):
         self.bar, self.calendar = bar, calendar
         self.day_offset = 0
         self._refresh_pending = False
+        self.weather = Weather(calendar.store)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setProperty("keep_tips", True)             # mostly icon buttons: tips stay past the first week
         self.setMinimumSize(390, 300)
@@ -20827,6 +22033,8 @@ class CalendarAgenda(QWidget):
         outer.setContentsMargins(7, 6, 7, 7)          # room for the shadow; place() keeps the card where it was
         self.card = QFrame(self)
         self.card.setObjectName("agendaCard")
+        self.card.setMouseTracking(True)          # the rim's resize cursor, the move cursor on the header
+        self.setMouseTracking(True)
         outer.addWidget(self.card)
         lay = QVBoxLayout(self.card)
         lay.setContentsMargins(12, 10, 10, 8)
@@ -20864,10 +22072,15 @@ class CalendarAgenda(QWidget):
                              self.meet_now, "Instant meet", "video")
         self.calendars_btn = tool("Calendars ▾", "Choose which calendars to show (C)", self.pick_calendars,
                                   "Calendars")
+        self.place_btn = tool("", "", self.open_settings, "Weather place", "pin")
+        self.place_btn.setObjectName("agendaPlace")
+        self.unit_btn = tool("°F", "", self.flip_unit, "Temperature unit")
+        self.unit_btn.setObjectName("agendaUnit")
         self.refresh_btn = tool("", "Refresh Google Calendar now", self.manual_refresh, "Refresh", "refresh")
         self.settings_btn = tool("", "Calendar settings", self.open_settings, "Calendar settings", "gear")
         tool("", "Close calendar (Esc)", self.hide, "Close calendar", "close")
         lay.addLayout(header)
+        self.header = header
         lay.addSpacing(4)
         self.scroll = QScrollArea(self.card)
         self.scroll.setWidgetResizable(True)
@@ -20883,7 +22096,10 @@ class CalendarAgenda(QWidget):
         self.loading.setObjectName("agendaLoading")
         self.loading.hide()
         self.apply_background()
+        self.weather_header()                           # no city yet: no °F, the pin asks for a place
         calendar.events_updated.connect(self.refresh_later)
+        self.weather.updated.connect(self.weather_header)
+        self.weather.updated.connect(self.refresh_later)
         calendar.changed.connect(self._refresh_feedback)
         calendar.changed.connect(self._loading_done)
         self._manual = False
@@ -20901,7 +22117,10 @@ class CalendarAgenda(QWidget):
         if mouse_button_down():
             QTimer.singleShot(200, self._hide_if_outside)
             return
+        self._outside_hid_at = time.monotonic()
         self.hide()
+
+    _outside_hid_at = 0.0
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -20922,6 +22141,8 @@ class CalendarAgenda(QWidget):
             f"QToolButton:disabled {{ color: {C['faint']}; }}"
             f"QToolButton#agendaToday {{ border: 1px solid rgba(128, 128, 128, 90); font-size: 12px; font-weight: 600;"
             " padding: 3px 10px; }"
+            f"QToolButton#agendaPlace {{ color: {C['dim']}; font-size: 12px; padding: 3px 4px; }}"
+            "QToolButton#agendaUnit { font-size: 12px; font-weight: 600; padding: 3px 6px; }"
             "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px 0; }"
             f"QScrollBar::handle:vertical {{ background: {C['border']}; border-radius: 4px; min-height: 30px; }}"
             f"QScrollBar::handle:vertical:hover {{ background: {C['faint']}; }}"
@@ -20929,18 +22150,138 @@ class CalendarAgenda(QWidget):
             "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }")
         for button, kind in self.icons.items():
             button.setIcon(line_icon(kind, C["text"], 18))
+        self.place_btn.setIcon(line_icon("pin", C["dim"], 16))
+        self.place_btn.setIconSize(QSize(16, 16))
+
+    def weather_header(self):
+        """The pin (the weather's place; a click opens Settings to change it) and the °F / °C switch."""
+        city, unit = self.weather.city(), self.calendar.store.settings.get("weather_unit", "F")
+        self.place_btn.setToolTip(
+            f"No place called {city} found · change it in Settings" if city and self.weather.missing else
+            f"Weather for {self.weather.place()} · change in Settings" if city else
+            "Set a place in Settings > Calendar to see the weather")
+        self.unit_btn.setVisible(bool(city))
+        self.unit_btn.setText("°C" if unit == "C" else "°F")
+        self.unit_btn.setToolTip("Show temperatures in °F" if unit == "C" else "Show temperatures in °C")
+        self.fit_header()
+
+    def flip_unit(self):
+        settings = self.calendar.store.settings
+        settings["weather_unit"] = "F" if settings.get("weather_unit", "F") == "C" else "C"
+        self.calendar.store.save()
+        self.weather_header()
+        self.grid.update()
+        self.days_strip.update()
+
+    def fit_header(self):
+        """Full words while they fit; narrower, Instant meet keeps its icon, Calendars its ▾, the place loses its
+        state (San Marcos), then its name goes and the pin stays."""
+        place = self.weather.place() if self.weather.city() else ""
+        steps = ((self.meet_btn, "Instant meet", ""), (self.calendars_btn, "Calendars ▾", "▾"),
+                 (self.place_btn, place, place.split(",")[0]), (self.place_btn, place, ""))
+        def put(button, text):
+            button.setText(text)
+            if button in self.icons:
+                button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if text else Qt.ToolButtonIconOnly)
+        for button, wide, _narrow in steps:
+            put(button, wide)
+        outer, inner = self.layout().contentsMargins(), self.card.layout().contentsMargins()
+        room = self.width() - outer.left() - outer.right() - inner.left() - inner.right()
+        for button, _wide, narrow in steps:
+            self.header.invalidate()
+            if self.header.sizeHint().width() <= room:
+                break
+            put(button, narrow)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_header()
+        if self._user_placed:
+            QTimer.singleShot(400, self, self._remember)
+
+    EDGE = 8           # px inside the card's rim that resize it
+
+    def _edges_at(self, pos):
+        """Qt edges of the card under this point (agenda coordinates), or 0 off the rim."""
+        r = self.card.geometry()
+        if not r.adjusted(-3, -3, 3, 3).contains(pos):
+            return Qt.Edges()
+        e = Qt.Edges()
+        for near, edge in ((pos.x() <= r.left() + self.EDGE, Qt.LeftEdge), (pos.x() >= r.right() - self.EDGE, Qt.RightEdge),
+                           (pos.y() <= r.top() + self.EDGE, Qt.TopEdge), (pos.y() >= r.bottom() - self.EDGE, Qt.BottomEdge)):
+            if near:
+                e |= edge
+        return e
+
+    def mousePressEvent(self, event):
+        """The card's rim resizes it; anywhere else on the card that isn't a button or the grid (the header's
+        title, the gaps) moves it. Where you leave it is where it opens next time."""
+        if event.button() != Qt.LeftButton:
+            return super().mousePressEvent(event)
+        handle = self.windowHandle()
+        edges = self._edges_at(event.position().toPoint())
+        if handle is not None and (handle.startSystemResize(edges) if edges else handle.startSystemMove()):
+            self._user_placed = True
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if not event.buttons():
+            e = self._edges_at(event.position().toPoint())
+            diag = (Qt.SizeFDiagCursor if bool(e & Qt.LeftEdge) == bool(e & Qt.TopEdge) else Qt.SizeBDiagCursor)
+            corner = bool(e & (Qt.LeftEdge | Qt.RightEdge)) and bool(e & (Qt.TopEdge | Qt.BottomEdge))
+            self.setCursor(diag if corner else Qt.SizeHorCursor if e & (Qt.LeftEdge | Qt.RightEdge)
+                           else Qt.SizeVerCursor if e else Qt.SizeAllCursor)
+        super().mouseMoveEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and not self._edges_at(event.position().toPoint()):
+            self.calendar.store.settings.pop("agenda_geometry", None)    # double-click the header: back by the bar
+            self.calendar.store.save()
+            self._user_placed = False
+            self.place()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    _user_placed = False
+
+    def _remember(self):
+        if self._user_placed:
+            g = self.geometry()
+            if self.calendar.store.settings.get("agenda_geometry") != [g.x(), g.y(), g.width(), g.height()]:
+                self.calendar.store.settings["agenda_geometry"] = [g.x(), g.y(), g.width(), g.height()]
+                self.calendar.store.save()
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        if self._user_placed:
+            QTimer.singleShot(400, self, self._remember)     # saved once the drag settles, even if the app quits
+
 
     def place(self):
-        area = screen_for(self, self.bar.geometry().center()).availableGeometry()
+        saved = self.calendar.store.settings.get("agenda_geometry")
+        if isinstance(saved, list) and len(saved) == 4:
+            try:
+                g = QRect(*map(int, saved))
+            except (TypeError, ValueError):
+                g = None
+            if g is not None and any(s.availableGeometry().intersects(g.adjusted(40, 40, -40, -40))
+                                     for s in QGuiApplication.screens()):   # its screen is still plugged in
+                self._user_placed = True
+                self.setGeometry(g)
+                return
+        g = self.bar.geometry()     # where the bar is, or was: a hidden bar keeps its spot, bottom left by default
+        area = screen_for(self, g.center()).availableGeometry()
         width = min(610, area.width() - 16)
-        above = max(0, self.bar.geometry().top() - area.top() - 10)
-        below = max(0, area.bottom() - self.bar.geometry().bottom() - 10)
+        above = max(0, g.top() - area.top() - 10)
+        below = max(0, area.bottom() - g.bottom() - 10)
         use_above = above >= 300 or above >= below
         room = above if use_above else below
         height = min(700, max(300, room))
         height = min(height, max(300, area.height() - 16))
-        x = max(area.left() + 8, min(self.bar.x(), area.right() - width - 7))
-        y = self.bar.y() - height - 8 if use_above else self.bar.geometry().bottom() + 8
+        x = max(area.left() + 8, min(g.x(), area.right() - width - 7))
+        y = g.y() - height - 8 if use_above else g.bottom() + 8
         y = max(area.top() + 8, min(y, area.bottom() - height - 7))
         m = self.layout().contentsMargins()           # the card lands at x, y; the shadow sits around it
         self.setGeometry(x - m.left(), y - m.top(), width + m.left() + m.right(), height + m.top() + m.bottom())
@@ -20963,17 +22304,22 @@ class CalendarAgenda(QWidget):
             return
         if not self.calendar.connected or self.bar.fullscreen_suppressed:
             return
+        if time.monotonic() - self._outside_hid_at < 0.6:
+            return          # a touchpad corner's tap just closed it as a click elsewhere: that touch meant close
         self.day_offset = 0
         self.refresh()
         self.place()
         self.show()
         self.raise_()
+        self.activateWindow()                   # from a hotkey too: Esc, arrows and T work at once
         self.scroll_to_focus()
         self.grid.setFocus(Qt.PopupFocusReason)
         apply_share_privacy(self)
         self.minute.start()
+        self.calendar.freshen()
 
     def hideEvent(self, event):
+        self._remember()
         self.minute.stop()
         self.grid.peek.hide()                   # its hover cards are windows of their own
         self.days_strip.peek.hide()
@@ -21027,14 +22373,15 @@ class CalendarAgenda(QWidget):
         start, minutes = answer.get("start", start), answer.get("minutes", minutes)
         text = answer["title"]
         title, found = extract_inline_reminder(text)
-        if found:
+        if found and not answer.get("all_day"):      # an all day event keeps its whole day
             at = datetime.fromisoformat(found["at"]).astimezone()
             # a day picked on the card, dragged or paged to: the clock time goes on that day
             start = start.replace(hour=at.hour, minute=at.minute) if picked or self.day_offset else at
         settings["calendar_add_to"] = answer["calendar_id"]       # the next event goes there too
         self.calendar.store.save()
         self.calendar.add_event(title or text, start, minutes, description=answer["description"],
-                                calendar_id=answer["calendar_id"], color=answer["color"])
+                                calendar_id=answer["calendar_id"], color=answer["color"],
+                                reminders=answer.get("reminders"), all_day=bool(answer.get("all_day")))
         self._manual = True        # the refresh button shows the tick, or the reason it failed
         self.show_loading(f"Adding {title or text}, {clock_text(start)}...", seconds=6)
 
@@ -21181,7 +22528,7 @@ class CalendarAgenda(QWidget):
     def refresh(self):
         self._refresh_pending = False
         now = datetime.now().astimezone()
-        events = sorted(self.calendar.recent_events + self.calendar.events, key=lambda e: (e["start"], e["end"]))
+        events = sorted(self.calendar.recent_events + self.calendar.events + self.calendar.free, key=lambda e: (e["start"], e["end"]))
         base = now.date() + timedelta(days=self.day_offset)
         days = [base + timedelta(days=i) for i in range(3)]
         self.grid.set_days(days, events, now)
@@ -21192,6 +22539,8 @@ class CalendarAgenda(QWidget):
         self.prev_btn.setEnabled(self.day_offset > -365)
         self.next_btn.setEnabled(self.day_offset < 365)
         self.today_btn.setEnabled(self.day_offset != 0)
+        self.weather.ensure()
+        self.weather_header()
         self.days_strip.relayout()
 
 
@@ -23072,6 +24421,130 @@ class TimelapseWindow(QWidget):
         self.closed.emit()
 
 
+class MeetingChip(QWidget):
+    """The meeting bar, small: placement "cloud", or the taskbar hides itself and leaves no strip to dock in. The next
+    meeting rides under the circle as a quiet two-line card: how long until it, then the start time. Hover and it
+    lights up with the title on top; Join shows from 10 min before; it shines like the bar when the bar would.
+    Click: the 3 day calendar (or Join). Right-click: the bar's menu.
+    Nothing coming (or nothing in 12 h): it still sits there, saying so, as the way into the calendar."""
+    PAD_X, PAD_Y, GAP = 9, 4, 1
+    REST = 0.62          # resting opacity: there when you look, quiet when you don't
+
+    def __init__(self, bar):
+        super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.bar = bar
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.event, self.lead, self.when, self.join, self.hover, self.loud = None, "", "", False, False, False
+        self._join_rect = QRectF()
+        self.glint = MeetingGlint(self)
+        bar.bubble.installEventFilter(self)       # every step of a drag, not just the drop: they move as one
+
+    def eventFilter(self, obj, e):
+        if e.type() in (QEvent.Move, QEvent.Resize) and self.isVisible():
+            self.place()
+        return False
+
+    def _fonts(self):
+        f = QFont(self.font())
+        f.setPixelSize(10)
+        b = QFont(f)
+        b.setPixelSize(11)
+        b.setBold(True)
+        return f, b
+
+    def _lines(self):
+        """(text, font, ink) per line: lead and time; hovered, the title over them."""
+        f, b = self._fonts()
+        lines = [(self.lead, b, "text"), (self.when, f, "dim")]
+        if self.hover and self.event:
+            title = QFontMetrics(b).elidedText(self.event["title"], Qt.ElideRight, 180)
+            lines = [(title, b, "text"), (self.lead, f, "text"), (self.when, f, "dim")]
+        return [x for x in lines if x[0]]
+
+    def set_event(self, event, lead, when, join, loud=False):
+        self.event, self.lead, self.when, self.join, self.loud = event, lead, when, join, loud
+        self._fit()
+
+    def _join_h(self):
+        return QFontMetrics(self._fonts()[1]).height() + 6 if self.join else 0
+
+    def _fit(self):
+        lines = self._lines()
+        w = max([QFontMetrics(font).horizontalAdvance(t) for t, font, _ in lines] + [0])
+        if self.join:
+            w = max(w, QFontMetrics(self._fonts()[1]).horizontalAdvance("Join") + 24)
+        h = sum(QFontMetrics(font).height() for _t, font, _ in lines) + self.GAP * (len(lines) - 1)
+        h += (self._join_h() + 4) if self.join else 0
+        self.resize(int(w) + 2 * self.PAD_X + 2, int(h) + 2 * self.PAD_Y)
+        self.glint.setGeometry(self.rect())
+        self.place()
+        self.update()
+
+    def place(self):
+        """Centred under the circle (over it when the circle sits at the bottom of the screen)."""
+        bub = self.bar.bubble
+        c = bub.geometry().center()
+        area = (QGuiApplication.screenAt(c) or QGuiApplication.primaryScreen()).availableGeometry()
+        gap = int(bub.RING_R) + 4                 # RING_R is already scaled with the circle
+        y = c.y() + gap if c.y() + gap + self.height() <= area.bottom() else c.y() - gap - self.height()
+        x = c.x() - self.width() // 2
+        self.move(max(area.left(), min(x, area.right() - self.width())), max(area.top(), y))
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setOpacity(1.0 if self.hover or self.loud else self.REST)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        bg = QColor(C["surface"])
+        bg.setAlphaF(0.94)
+        p.setPen(QPen(QColor(C["dim"] if self.hover else C["border"]), 1))
+        p.setBrush(bg)
+        p.drawRoundedRect(r, 9, 9)
+        p.setPen(Qt.NoPen)
+        y = self.PAD_Y
+        for text, font, ink in self._lines():
+            h = QFontMetrics(font).height()
+            p.setFont(font)
+            p.setPen(QColor(C[ink]))
+            p.drawText(QRectF(self.PAD_X, y, self.width(), h), Qt.AlignVCenter | Qt.AlignLeft, text)
+            y += h + self.GAP
+        self._join_rect = QRectF()
+        if self.join:
+            b = self._fonts()[1]
+            self._join_rect = QRectF(self.PAD_X, y + 3, self.width() - 2 * self.PAD_X, self._join_h())
+            p.setBrush(QColor(C["accent"]))
+            p.drawRoundedRect(self._join_rect, self._join_h() / 2, self._join_h() / 2)
+            p.setFont(b)
+            p.setPen(QColor("white"))
+            p.drawText(self._join_rect, Qt.AlignCenter, "Join")
+
+    def enterEvent(self, e):
+        self.hover = True
+        self._fit()
+
+    def leaveEvent(self, e):
+        self.hover = False
+        self._fit()
+
+    def hideEvent(self, e):
+        self.glint.set_active(False)          # no shine timer ticking on a hidden pill
+        super().hideEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() != Qt.LeftButton:
+            return
+        if self.join and self._join_rect.contains(e.position()):
+            self.bar.open_event()
+        else:
+            self.bar.agenda.toggle()
+
+    def contextMenuEvent(self, e):
+        self.bar.contextMenuEvent(e)
+
+
 class MeetingBadge(QWidget):
     """Calendar bar docked over the taskbar or placed freely on the desktop."""
     placement_changed = Signal(str)
@@ -23182,6 +24655,8 @@ class MeetingBadge(QWidget):
         self._ready = True
         self._fit_text()
         self.agenda = CalendarAgenda(self, calendar)
+        self.chip = MeetingChip(self)       # stands in for the bar while the taskbar hides itself
+        self.destroyed.connect(self.chip.deleteLater)       # a window of its own: it goes when the bar goes
         self.notice = MeetingNotice(bubble)
         self.notice.dismissed.connect(lambda: QTimer.singleShot(0, self.update_meeting))
         calendar.changed.connect(self.update_meeting)
@@ -23300,7 +24775,7 @@ class MeetingBadge(QWidget):
             self._save_geometry()
 
     def set_placement(self, placement, dragged=False):
-        if placement not in ("taskbar", "floating") or placement == self.placement:
+        if placement not in ("taskbar", "floating", "cloud") or placement == self.placement:
             return
         if self.placement == "floating":
             g = self._drag_origin_geometry if dragged and self._drag_origin_geometry else self.geometry()
@@ -23315,6 +24790,8 @@ class MeetingBadge(QWidget):
             self._restore_floating_geometry()
         self._save_geometry()
         self.placement_changed.emit(placement)
+        if self._ready:
+            self.update_meeting()          # bar or chip: floating always shows the bar
 
     def sync_taskbar_position(self):
         if self.placement != "taskbar" or self._drag_from is not None:
@@ -23323,6 +24800,40 @@ class MeetingBadge(QWidget):
         signature = (screen.name(), strip.x(), strip.y(), strip.width(), strip.height()) if strip else None
         if signature != self._dock_signature:
             self._place_on_taskbar()
+            if self._ready and self.compact() != self.chip.isVisible():
+                QTimer.singleShot(0, self.update_meeting)     # the taskbar started or stopped hiding itself
+
+    def compact(self):
+        """The chip by the circle: chosen ("cloud"), or on the taskbar with no taskbar strip to sit in (set to hide
+        itself, or upright)."""
+        return self.placement == "cloud" or IS_WIN and self.placement == "taskbar" and self._taskbar_target()[1] is None
+
+    def _show_chip(self, now):
+        e = self.current_event
+        if not self.bubble.isVisible():
+            self.chip.hide()
+            return
+        minutes = math.ceil((e["start"] - now).total_seconds() / 60) if e else 0
+        days = (e["start"].date() - now.date()).days if e else 0
+        day = "Today" if days <= 0 else "\U0001F305" if days == 1 else f"{e['start']:%a}" if e else ""   # sunrise: tomorrow
+        if e is None:       # the pill stays, so the calendar is a click away with nothing coming
+            lead, when = ("Loading", "") if self.calendar.busy else ("Calendar", "clear")
+        elif e.get("all_day"):
+            lead, when = day, "all day"
+        elif minutes > 12 * 60:
+            lead, when = day, clock_text(e["start"])
+        elif minutes <= 0:
+            lead, when = "Now", f"{max(0, math.ceil((e['end'] - now).total_seconds() / 60))} min left"
+        elif minutes < 60:
+            lead, when = f"In {minutes} min", clock_text(e["start"])
+        else:
+            lead, when = f"In {minutes // 60}h {minutes % 60}m", clock_text(e["start"])
+        self.chip.set_event(e, lead, when, self.join_event is not None,
+                            loud=self.glint.timer.isActive() or (e is not None and not e.get("all_day") and minutes <= 10))
+        self.chip.glint.set_active(self.glint.timer.isActive(), self.glint.style)     # the bar's shine, on the pill
+        if not self.chip.isVisible():
+            self.chip.show()
+            apply_share_privacy(self.chip)
 
     def _finish_user_geometry(self):
         if IS_WIN:
@@ -23610,8 +25121,15 @@ class MeetingBadge(QWidget):
     def contextMenuEvent(self, event):
         menu = QMenu(self)
         menu.addAction("Calendar settings", self.open_settings)
-        menu.addAction("Float above taskbar" if self.placement == "taskbar" else "Place on taskbar",
-                       lambda: self.set_placement("floating" if self.placement == "taskbar" else "taskbar"))
+        hidden = IS_WIN and self._taskbar_target()[1] is None      # taskbar hides itself: "taskbar" means the pill
+        if self.placement != "floating":
+            menu.addAction("Show the full bar" if self.compact() else "Float above taskbar",
+                           lambda: self.set_placement("floating"))
+        if self.placement != "taskbar" and not hidden:
+            menu.addAction("Place on taskbar", lambda: self.set_placement("taskbar"))
+        if not self.compact():
+            menu.addAction("Shrink to a pill under the cloud",
+                           lambda: self.set_placement("taskbar" if hidden else "cloud"))
         menu.addAction("Reset bar position", self.reset_position)
         if self.restart:
             menu.addSeparator()
@@ -23642,6 +25160,9 @@ class MeetingBadge(QWidget):
         for w in (self.agenda, self.mirror):
             w.ensurePolished()
             w.winId()                          # the window itself, made now instead of on the first open
+        card = EventDialog(datetime.now().astimezone(), 30, self.agenda.writable_calendars(), "", self.agenda)
+        card.ensurePolished()                  # the new event card's styles and fonts: its first open costs ~3x
+        card.deleteLater()
         try:
             from PySide6.QtMultimedia import QMediaDevices
             QMediaDevices.videoInputs()        # the first lookup starts the media backend: a few hundred ms
@@ -23785,8 +25306,9 @@ class MeetingBadge(QWidget):
             stamp = f"{event_id}|{event['start'].isoformat()}"
             start_s = (event["start"] - now).total_seconds()
             end_s = (event["end"] - now).total_seconds()
-            if start_s > 0 and thresholds and start_s <= max(thresholds) * 60:
-                due = [n for n in thresholds if start_s <= n * 60]
+            alerts = sorted(set(thresholds) | set(event.get("reminders") or []) - {0}, reverse=True)   # + its own
+            if start_s > 0 and alerts and start_s <= max(alerts) * 60:
+                due = [n for n in alerts if start_s <= n * 60]
                 keys = [hashlib.sha256(f"{stamp}|{n}".encode()).hexdigest()[:20] for n in due]
                 pending = [key for key in keys if key not in sent_set]
                 if pending:
@@ -23843,11 +25365,13 @@ class MeetingBadge(QWidget):
             self.notice.clear()
             self.agenda.hide()
             self.hide()
+            self.chip.hide()
             return
         now = datetime.now().astimezone()
         future = [e for e in self.calendar.events if e["start"] > now and e["end"] > now]
         pin = self.calendar.store.settings.get("meeting_bar_pin")      # a countdown turned on from an event card
         pinned = next((e for e in self.calendar.events + list(getattr(self.calendar, "all_day", []))
+                       + list(getattr(self.calendar, "free", []))
                        if e["end"] > now and event_pin_key(e) == pin), None) if pin else None
         self.current_event, self.overlaps = bar_events(self.calendar.events, now, pinned)
         if self.current_event:
@@ -23899,6 +25423,12 @@ class MeetingBadge(QWidget):
                             "Drag to move the bar.")
             self.glint.set_active(time.monotonic() < self._glint_preview_until,
                                   meeting_glint_style(self.calendar.store.settings))
+        if self.compact():
+            self.hide()
+            self._show_chip(now)
+            self._notify_meetings(now)
+            return
+        self.chip.hide()
         first_show = not self.isVisible()
         if first_show:
             self.show()
@@ -24389,7 +25919,7 @@ class CoffeeCard(RoundedWindow):
         lay.addWidget(self.quip)
         self.report = UsageReport(self, compact=True)
         lay.addWidget(self.report)
-        ask = QLabel("This app is free, with no ads and nothing sent anywhere. If it's helping you, a coffee "
+        ask = QLabel("This app is free, with no ads and no tracking. If it's helping you, a coffee "
                      "keeps it going. \U0001F49B", self)
         ask.setObjectName("ask")
         ask.setWordWrap(True)
@@ -24651,6 +26181,19 @@ class SettingsWindow(QWidget):
         b.clicked.connect(fn)
         return b
 
+    def _web(self, url):
+        return lambda _=False: QDesktopServices.openUrl(QUrl(url))
+
+    def _button_box(self, *buttons):
+        """A few buttons side by side, as one row's control."""
+        box = QWidget()
+        bl = QHBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(6)
+        for b in buttons:
+            bl.addWidget(b)
+        return box
+
     # ---- pages (built the first time they're shown, and again each time the window opens)
     def open_at(self, key="appearance"):
         self.calendar_status = None
@@ -24765,15 +26308,16 @@ class SettingsWindow(QWidget):
         self.calendar_status.setWordWrap(True)
         gl.addWidget(self.calendar_status)
         if not cal.connected:
-            self._row(gl, "Google account", f"Sign in once in your browser. {APP_NAME} sees your calendars "
-                      "and adds events you type. Nothing else.",
-                      self._button("Connect with Google", cal.connect_google))
+            self._row(gl, "Google account", f"Sign in once in your browser. {APP_NAME} shows your calendars, "
+                      "changes events only when you ask, and syncs your notes through a private folder in your Drive.",
+                      self._button_box(self._button("Privacy policy", self._web(PRIVACY_URL)),
+                                       self._button("Connect with Google", cal.connect_google)))
         else:
             self._row(gl, "Events", f"{APP_NAME} checks every five minutes. Google's private feed may update later.",
                       self._button("Refresh now", cal.refresh))
             email = (self._s("google_calendar_auth", {}) or {}).get("email")
             self._row(gl, "Connection", (f"Signed in as {email}. " if email and not cal.feed_connected else "") +
-                      "Remove this computer's saved calendar connection.",
+                      "Disconnect removes it from this computer and stops the calendar and note sync here.",
                       self._button("Disconnect", cal.disconnect))
             if cal.feed_connected:
                 choices = self._group(v, "Calendars to show")
@@ -24831,8 +26375,9 @@ class SettingsWindow(QWidget):
         self._toggle(bar_group, "Show bar", "Keep the next event visible. The bar hides during full screen.",
                      "meeting_bar_show", True, lambda _: meeting_bar.update_meeting() if meeting_bar else None)
         placement_control = self._seg(
-            bar_group, "Placement", "On the taskbar by default, or free on the desktop.",
-            [("taskbar", "Taskbar"), ("floating", "Floating")],
+            bar_group, "Placement", "On the taskbar, free on the desktop, or always a small pill under the cloud. "
+            "When the taskbar hides itself, Taskbar shows the pill too.",
+            [("taskbar", "Taskbar"), ("floating", "Floating"), ("cloud", "Under cloud")],
             meeting_bar_placement(self.ctx.store.settings),
             lambda mode: meeting_bar.set_placement(mode) if meeting_bar else self._set("meeting_bar_placement", mode))
         if meeting_bar:
@@ -24865,7 +26410,7 @@ class SettingsWindow(QWidget):
                   "after a few seconds. Set a slot to Off to skip it.", alert_box)
         self._toggle(bar_group, "Notes during meetings", "Also a note when a meeting starts and at halfway.",
                      "calendar_cues_during", False)
-        start_hour = QComboBox()
+        start_hour = NoWheelCombo()
         start_hour.addItem("Around now", -1)
         for hour in range(24):
             start_hour.addItem(datetime(2000, 1, 1, hour).strftime("%I:%M %p").lstrip("0"), hour)
@@ -24884,6 +26429,26 @@ class SettingsWindow(QWidget):
         length.valueChanged.connect(lambda n: self._set("calendar_event_minutes", n))
         self._row(bar_group, "New event length", "How long an event is when + or N adds it. "
                   "Drag in the calendar view to pick another length.", length)
+        weather_box = QWidget()
+        weather_row = QHBoxLayout(weather_box)
+        weather_row.setContentsMargins(0, 0, 0, 0)
+        weather_row.setSpacing(6)
+        city = QLineEdit(str(self._s("weather_city", "") or ""))
+        city.setPlaceholderText("City, e.g. San Marcos, TX")
+        city.setAccessibleName("Weather place")
+        city.setMinimumWidth(180)
+        city.editingFinished.connect(lambda: self._set("weather_city", city.text().strip()))
+        unit = NoWheelCombo()
+        unit.addItem("°F", "F")
+        unit.addItem("°C", "C")
+        unit.setCurrentIndex(max(0, unit.findData(self._s("weather_unit", "F"))))
+        unit.setAccessibleName("Temperature unit")
+        unit.currentIndexChanged.connect(lambda _: self._set("weather_unit", unit.currentData()))
+        weather_row.addWidget(city, 1)
+        weather_row.addWidget(unit)
+        self._row(bar_group, "Weather", "Sunrise, sunset, temperature, UV and rain chance in the calendar view, "
+                  "from Open-Meteo. Only this place name is sent there. Leave it empty for no weather.",
+                  weather_box)
         bar_group = self._fold_group(v, "Bar appearance", "Glint, size, position and color")
         self._seg(bar_group, "Bar glint", "Slanted light crosses the whole bar when a meeting is close.",
                   [("off", "Off"), ("sun", "Sun glint"), ("triple", "Triple glint"),
@@ -24972,7 +26537,7 @@ class SettingsWindow(QWidget):
         THEME["hooks"].append(lambda: (refresh_big(), refresh_shapes()))   # the circle previews are pictures
 
         def refresh_big():
-            self.big.setPixmap(bubble_preview(b).scaled(72, 72, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            self.big.setPixmap(fit_preview(bubble_preview(b), 72))
         refresh_big()
 
         gl = self._group(v, "Color")
@@ -25390,7 +26955,7 @@ class SettingsWindow(QWidget):
                      lambda on: ctx.noise_sync())
         gl = self._group(v, "Music")
         songs = ctx.music.tracks()
-        box = QComboBox(self)
+        box = NoWheelCombo(self)
         box.setMinimumWidth(200)
         box.addItem("Off")
         for f in songs:
@@ -25616,8 +27181,7 @@ class SettingsWindow(QWidget):
         self.hk_status = QLabel("")
         self.hk_status.setObjectName("rowDesc")
         self.hk = {}
-        for key, label, default in (("hotkey_quick", "Quick note", DEFAULT_HOTKEY_QUICK),
-                                    ("hotkey_panel", "Full list", DEFAULT_HOTKEY_PANEL)):
+        for key, label, default in HOTKEY_ROWS:
             box = QWidget()
             bl = QHBoxLayout(box)
             bl.setContentsMargins(0, 0, 0, 0)
@@ -25631,6 +27195,25 @@ class SettingsWindow(QWidget):
             self._row(gl2, label, "", box)
             self.hk[key] = ed
         gl2.addWidget(self.hk_status)
+        gl = self._group(v, "Shorthands")
+        note = QLabel("A shorthand files a new note under a note you already have. Give your Groceries note the "
+                      "shorthand gr, then type gr.milk anywhere (quick note, list or phone): \"milk\" becomes a step "
+                      "under Groceries. Capitals don't matter, and gr: works too. Or right-click a note > Shorthand.")
+        note.setObjectName("rowDesc")
+        note.setWordWrap(True)
+        gl.addWidget(note)
+        self.sh_box = RuledGroup()
+        QVBoxLayout(self.sh_box).setContentsMargins(0, 0, 0, 0)
+        gl.addWidget(self.sh_box)
+        foot = QWidget()
+        fl = QHBoxLayout(foot)
+        fl.setContentsMargins(0, 6, 0, 6)
+        self.sh_status = QLabel("", foot)
+        self.sh_status.setObjectName("rowDesc")
+        fl.addWidget(self.sh_status, 1)
+        fl.addWidget(self._button("Add shorthand", self._add_shorthand))
+        gl.addWidget(foot)
+        self._fill_shorthands()
         gl = self._group(v, "Help")
         days = max(0, TIPS_DAYS - int((time.time() - TIPS["first_seen"]) / 86400))
         self._seg(gl, "Hover tips", f"Auto shows them for your first week ({days} day{'s' if days != 1 else ''} left), "
@@ -25648,14 +27231,100 @@ class SettingsWindow(QWidget):
         v.addStretch(1)
         return area
 
+    def _shorthand_notes(self):
+        """(id, 'Tab \u203a Note \u203a Step') for every open note a step can still go under."""
+        st = self.ctx.store
+        many = len(st.lists) > 1
+        out = []
+        for l in st.lists:
+            for t in l["tasks"]:
+                if not t["done"] and st.depth(t, l["tasks"]) < MAX_STEP_DEPTH:
+                    parts = ([l["name"]] if many else []) + ([st.path_text(t, l["tasks"])] if t.get("parent") else [])
+                    out.append((t["id"], " \u203a ".join(parts + [t["title"] or "Untitled"])))
+        return out
+
+    def _fill_shorthands(self):
+        self._sh_filling = True                # hiding a box mid-edit fires editingFinished: not a save
+        self._clear(self.sh_box)
+        self._sh_filling = False
+        notes = self._shorthand_notes()
+        self.sh_rows = []
+        for rule in self._s("shorthands", []):
+            w = QWidget()
+            hl = QHBoxLayout(w)
+            hl.setContentsMargins(0, 6, 0, 6)
+            hl.setSpacing(8)
+            key = QLineEdit(rule.get("key", ""), w)
+            key.setPlaceholderText("dd")
+            key.setMaxLength(12)
+            key.setFixedWidth(64)
+            key.setAccessibleName("Shorthand")
+            to = SearchCombo(w)
+            to.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            to.setMinimumContentsLength(16)
+            to.setAccessibleName("Puts notes under")
+            to.lineEdit().setPlaceholderText("Type to find a note")
+            for tid, name in notes:
+                to.addItem(name, tid)
+            if to.findData(rule.get("to")) < 0:
+                to.addItem("Note gone: pick another", rule.get("to"))
+            to.setCurrentIndex(to.findData(rule.get("to")))
+            to.setToolTip(to.currentText())
+            lab = QLabel("puts notes under", w)
+            lab.setObjectName("rowDesc")
+            hl.addWidget(key)
+            hl.addWidget(lab)
+            hl.addWidget(to, 1)
+            row = (key, to)
+            hl.addWidget(self._button("Remove", lambda _=False, r=row: self._save_shorthands(drop=r)))
+            key.editingFinished.connect(self._save_shorthands)
+            to.currentIndexChanged.connect(lambda _=0, b=to: (b.setToolTip(b.currentText()), self._save_shorthands()))
+            self.sh_rows.append(row)
+            self.sh_box.layout().addWidget(w)
+        self._shorthand_status()
+
+    def _save_shorthands(self, drop=None):
+        if getattr(self, "_sh_filling", False):
+            return
+        rules = []
+        for row in self.sh_rows:
+            key, to = row
+            clean = re.sub(r"\W", "", key.text()).lower()
+            if clean != key.text():
+                key.setText(clean)
+            if row is not drop:
+                rules.append({"key": clean, "to": to.currentData()})
+        self._set("shorthands", rules)
+        if drop is not None:
+            self._fill_shorthands()
+        else:
+            self._shorthand_status()
+
+    def _add_shorthand(self):
+        notes = self._shorthand_notes()
+        if not notes:
+            self.sh_status.setText("Park a note first, then give it a shorthand.")
+            return
+        self._set("shorthands", self._s("shorthands", []) + [{"key": "", "to": notes[0][0]}])
+        self._fill_shorthands()
+        self.sh_rows[-1][0].setFocus()
+
+    def _shorthand_status(self):
+        keys = [r.get("key") for r in self._s("shorthands", []) if r.get("key")]
+        twice = next((k for k in keys if keys.count(k) > 1), None)
+        self.sh_status.setText(f"\u2717 {twice} is set twice; the first one counts." if twice
+                               else f"Try {keys[0]}.write email in the quick note." if keys else "")
+
     def _save_hotkeys(self):
         vals = {k: e.keySequence().toString(QKeySequence.PortableText) for k, e in self.hk.items()}
-        for (k, seq), name in zip(vals.items(), ("Quick note", "Full list")):
+        names = {k: label for k, label, _ in HOTKEY_ROWS}
+        for k, seq in vals.items():
             if seq and not qt_to_pynput(seq):
-                self.hk_status.setText(f"\u2717 {name}: '{seq}' needs Ctrl, Alt or Shift plus a normal key.")
+                self.hk_status.setText(f"\u2717 {names[k]}: '{seq}' needs Ctrl, Alt or Shift plus a normal key.")
                 return
-        if vals["hotkey_quick"] and vals["hotkey_quick"] == vals["hotkey_panel"]:
-            self.hk_status.setText("\u2717 Both hotkeys are the same.")
+        used = [seq for seq in vals.values() if seq]
+        if len(used) != len(set(used)):
+            self.hk_status.setText("\u2717 Two hotkeys are the same.")
             return
         for k, seq in vals.items():
             self._set(k, seq)
@@ -25664,7 +27333,8 @@ class SettingsWindow(QWidget):
 
     def page_privacy(self):
         ctx = self.ctx
-        area, v = self._page("Privacy & data", "Thoughts stay local. Google Calendar access is optional and read-only.")
+        area, v = self._page("Privacy & data", "Notes are saved on this PC. If you connect Google, they also sync "
+                             "through your own Drive.")
         gl = self._group(v, "On screen")
         self._toggle(gl, "Hide from screen share", "The app doesn't show up in screen shares or screenshots.",
                      "hide_from_share", PRIVACY["hide_from_share"], ctx.set_priv)
@@ -25675,21 +27345,26 @@ class SettingsWindow(QWidget):
                      "never the song. Windows only.", "music_log", False, lambda on: ctx.media.apply())
         gl = self._group(v, "Your thoughts")
         self._row(gl, "History", "Every thought you've ever parked.", self._button("Browse", ctx.panel.open_history))
-        box = QWidget()
-        bl = QHBoxLayout(box)
-        bl.setContentsMargins(0, 0, 0, 0)
-        bl.setSpacing(6)
-        for label, days in (("7 days", 7), ("30 days", 30), ("All", None)):
-            bl.addWidget(self._button(label, lambda _=False, d=days: ctx.copy_export(d)))
+        box = self._button_box(*(self._button(label, lambda _=False, d=days: ctx.copy_export(d))
+                                 for label, days in (("7 days", 7), ("30 days", 30), ("All", None))))
         self._row(gl, "Copy for AI", "Your thoughts with instructions, to paste into an AI chat.", box)
         self._row(gl, "AI analyses", "Save an AI's answer so the next one doesn't repeat it.",
                   self._button("Open...", ctx.open_analyses))
+        gl = self._group(v, "I feel off")
+        hk = self._s("hotkey_feel", DEFAULT_HOTKEY_FEEL)
+        self._row(gl, "I feel off", "Name what's going on and get a short plan. " +
+                  (f"{hk}, or right-click the circle." if hk else "Right-click the circle."),
+                  self._button("Open", ctx.open_feel))
+        self._row(gl, "Copy for AI", "Every check-in with a question about your patterns, to paste into an AI chat. "
+                  "Kept on this PC in feel_log.jsonl.", self._button("Copy", ctx.copy_feel))
         self._row(gl, "Data folder", str(DATA_DIR), self._button("Open", lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(str(DATA_DIR)))))
         sync = getattr(QApplication.instance(), "_drive_sync", None)
         if sync is not None:
             self._row(gl, "Sync notes", "Notes, tabs and settings on every PC signed in to the same Google account. "
                       + sync.status, self._button("Sync now", sync.tick))
+        self._row(gl, "Privacy policy", "What the app saves and what it sends.",
+                  self._button("Privacy policy", self._web(PRIVACY_URL)))
         v.addStretch(1)
         return area
 
@@ -25714,11 +27389,10 @@ class SettingsWindow(QWidget):
     def page_about(self):
         ctx = self.ctx
         area, v = self._page(APP_NAME, f"Version {APP_VERSION}  \u00B7  {APP_TAGLINE}\n{APP_FEATURES}", mark=True)
-        web = lambda url: lambda _=False: QDesktopServices.openUrl(QUrl(url))
         gl = self._group(v)
         self._row(gl, f"Made by {APP_AUTHOR}", AUTHOR_URL.split("//")[1].rstrip("/"),
-                  self._button("Visit", web(AUTHOR_URL)))
-        self._row(gl, "GitHub", "Source code, updates and bug reports.", self._button("Open", web(GITHUB_URL)))
+                  self._button("Visit", self._web(AUTHOR_URL)))
+        self._row(gl, "GitHub", "Source code, updates and bug reports.", self._button("Open", self._web(GITHUB_URL)))
         story = QLabel(APP_STORY)
         story.setObjectName("story")
         story.setWordWrap(True)
@@ -25830,6 +27504,902 @@ class HotkeyDialog(QDialog):
             self.err.setText("Both hotkeys are the same.")
             return
         self.accept()
+
+
+# ---------------------------------------------------------------- I feel off
+# Name what's going on (body, feeling, pull, trigger), breathe, write, get a short plan from fixed rules.
+# Everything goes to FEEL_LOG so an AI can look for patterns later (Copy for AI); nothing is sent anywhere.
+FEEL_ROWS = (
+    ("body", "Body", {
+        "Fuel": ("Hungry", "Thirsty", "Low after eating", "Too much caffeine", "Skipped a meal"),
+        "Energy": ("Tired", "Sleepy", "Overworked", "Drained", "Wired", "Heavy"),
+        "Discomfort": ("Sore", "Sick", "Headache", "Eyes strained", "Tense", "Cold", "Hot", "Haven't moved"),
+        "Drive": ("Restless", "Aroused")}),
+    ("load", "Feeling", {
+        "Pressure": ("Too much to do", "Time crunch", "Behind", "Overwhelmed", "Stuck", "Confused"),
+        "Fear": ("Worried", "Anxious", "Scared", "Not good enough"),
+        "Heat": ("Angry", "Irritated", "Frustrated", "Resentful", "Jealous"),
+        "Low": ("Sad", "Disappointed", "Hopeless", "Empty", "Numb"),
+        "Alone": ("Lonely", "Left out", "Homesick", "Rejected"),
+        "Self": ("Guilty", "Embarrassed", "Ashamed"),
+        "Flat": ("Bored", "Unsettled")}),
+    ("pull", "Pulling me toward", {
+        "Escape": ("Scroll", "Short videos", "YouTube", "Rewatch a show", "Game", "PMO"),
+        "Comfort": ("Junk food", "Overeat", "Sleep it off", "Shop"),
+        "Busy-escape": ("Tool tinkering", "Check messages", "News", "Plan instead of do"),
+        "Push away": ("Avoid it all", "Snap at someone")}),
+    ("what", "What set it off (optional)", {
+        "Day": ("Bad sleep", "Long day at the screen", "Alone all day", "Skipped gym"),
+        "People": ("Argument", "Criticism", "No reply", "Saw others doing better"),
+        "Work": ("Deadline", "Hard problem", "Bad result", "Email I'm avoiding")}),
+)
+FEEL_INDEX = {l: (row, g) for row, _, groups in FEEL_ROWS for g, labels in groups.items() for l in labels}
+# Everyday words for a tag. Keys of 5+ letters match the start of a word (exhausted, panicking); shorter ones
+# match the whole word only, so "late" never catches "lately".
+FEEL_SYNONYMS = {"starv": "Hungry", "famish": "Hungry", "exhaust": "Tired", "knackered": "Tired",
+                 "burnt": "Drained", "burned": "Drained", "horny": "Aroused", "fap": "PMO", "fapp": "PMO",
+                 "fapping": "PMO", "porn": "PMO", "reels": "Short videos", "tiktok": "Short videos",
+                 "insta": "Scroll", "nervous": "Anxious", "panic": "Anxious", "pissed": "Angry", "mad": "Angry",
+                 "annoy": "Irritated", "due": "Time crunch", "late": "Behind", "lost": "Confused",
+                 "dumb": "Not good enough", "stupid": "Not good enough", "worthless": "Not good enough",
+                 "alone": "Lonely", "miss": "Homesick", "missing": "Homesick", "obsidian": "Tool tinkering",
+                 "setup": "Tool tinkering", "procrast": "Avoid it all", "down": "Sad", "blah": "Empty",
+                 "ignored": "No reply"}
+FEEL_PHRASES = {"can't focus": "Unsettled", "cant focus": "Unsettled", "don't get": "Confused",
+                "dont get": "Confused"}
+FEEL_HEAVY = {"Hopeless", "Empty", "Numb", "Ashamed", "Rejected"}
+FEEL_TOP = 6
+FEEL_LOAD_WORDS = {"Pressure": "under pressure", "Fear": "worried", "Heat": "angry", "Low": "low",
+                   "Alone": "lonely", "Self": "down on yourself", "Flat": "flat"}
+FEEL_PULL = {"Escape": ("the quickest relief", "often 30 to 60 min gone, low energy after"),
+             "Comfort": ("comfort", "a short lift, then often heavier"),
+             "Busy-escape": ("feeling busy without the hard part", "feels like work while the real task waits"),
+             "Push away": ("distance from it", "the pile is still there after")}
+FEEL_CRUNCH = {"Too much to do", "Time crunch", "Behind", "Deadline"}
+FEEL_TIRED = {"Tired", "Sleepy", "Overworked", "Drained", "Heavy", "Low after eating"}
+FEEL_ACHE = {"Sore", "Sick", "Headache", "Eyes strained", "Tense", "Cold", "Hot", "Haven't moved"}
+FEEL_AI_PROMPT = (
+    "These are my \"I feel off\" check-ins from the app Headroom, one JSON object per line. Each has what my body "
+    "felt (tags.body), the feeling (tags.load), what I was pulled toward (tags.pull), what set it off (tags.what), "
+    "my own words, what I wrote (answers), the plan it gave me, what I chose (start, anyway, closed), the context "
+    "(hour, weekday, hours since my last break, focus minutes and meetings that day) and, when I answered, whether "
+    "I felt better after (outcome: yes, a bit, no).\n"
+    "Find the patterns: which body states come before which pulls, times of day and days of the week, triggers "
+    "that repeat, which plans helped and which didn't. Then give me three specific changes to try this week, plain "
+    "and short. Don't diagnose me.")
+
+
+def feel_options(settings=None):
+    """{row: {group: labels}}, with your own tags as a "Yours" group."""
+    custom = (settings or {}).get("feel_custom", {})
+    out = {}
+    for row, _, groups in FEEL_ROWS:
+        out[row] = dict(groups)
+        mine = tuple(l for l in custom.get(row, []) if l not in FEEL_INDEX)
+        if mine:
+            out[row]["Yours"] = mine
+    return out
+
+
+def feel_group(label):
+    return FEEL_INDEX.get(label, ("", "Yours"))[1]
+
+
+def feel_tag_text(text, settings=None):
+    """The tags a free sentence holds: whole labels, everyday words (FEEL_SYNONYMS), near spellings (hungy)."""
+    low = text.lower()
+    labels = [l for groups in feel_options(settings).values() for g in groups.values() for l in g]
+    found = []
+
+    def add(l):
+        if l not in found:
+            found.append(l)
+    for phrase, l in FEEL_PHRASES.items():
+        if phrase in low:
+            add(l)
+    for l in labels:
+        if re.search(r"\b" + re.escape(l.lower()) + r"\b", low):
+            add(l)
+    singles = {l.lower(): l for l in labels if " " not in l}
+    for w in re.findall(r"[a-z']+", low):
+        hit = next((l for k, l in FEEL_SYNONYMS.items() if w == k or (len(k) >= 5 and w.startswith(k))), None)
+        if hit:
+            add(hit)
+        elif len(w) >= 4:
+            near = difflib.get_close_matches(w, list(singles), 1, 0.8)
+            if near:
+                add(singles[near[0]])
+    return found
+
+
+def feel_search(text, settings=None):
+    """The picker's search: the sentence's tags first, then labels holding the typed letters."""
+    labels = [l for groups in feel_options(settings).values() for g in groups.values() for l in g]
+    out = feel_tag_text(text, settings)
+    for l in near_matches(text, labels)[:8]:
+        if l not in out:
+            out.append(l)
+    return out if text.strip() else []
+
+
+def feel_likely(context):
+    """Tags that fit the hour and the day so far, ranked up in the picker."""
+    likely = set()
+    hour = context.get("hour", 12)
+    if hour >= 23 or hour < 5:
+        likely |= {"Tired", "Sleepy", "Bad sleep"}
+    if hour in (12, 13, 19, 20):
+        likely |= {"Hungry", "Skipped a meal"}
+    since, focus = context.get("since_break_h"), context.get("focus_min_today", 0)
+    if (since is not None and since >= 2 and focus >= 60) or focus >= 180:
+        likely |= {"Overworked", "Eyes strained", "Haven't moved", "Long day at the screen"}
+    if context.get("meetings_today", 0) >= 3:
+        likely.add("Drained")
+    return likely
+
+
+def feel_rank(groups, counts, likely, picked=()):
+    """A row's tags, best first: picked, then likely now (x3) plus how often you've picked it (up to 6), then one
+    from each group in turn so the first six are spread out."""
+    lists = [list(g) for g in groups.values()]
+    base = []
+    while any(lists):
+        for g in lists:
+            if g:
+                base.append(g.pop(0))
+    order = {l: i for i, l in enumerate(base)}
+    return sorted(base, key=lambda l: (l not in picked, -(3 * (l in likely) + min(counts.get(l, 0), 6)), order[l]))
+
+
+def feel_context(meetings_today=0, now=None):
+    now = now or datetime.now()
+    today, since, focus = now.date().isoformat(), None, 0.0
+    for r in read_jsonl(FOCUS_LOG):
+        end = str(r.get("end", ""))
+        if r.get("kind") == "break" and end:
+            try:
+                h = (now - datetime.fromisoformat(end)).total_seconds() / 3600
+            except ValueError:
+                continue
+            since = h if since is None else min(since, h)
+        elif r.get("kind", "focus") == "focus" and end.startswith(today):
+            focus += r.get("focused_min", 0) or 0
+    return {"hour": now.hour, "weekday": now.strftime("%a"),
+            "since_break_h": round(since, 1) if since is not None else None,
+            "focus_min_today": round(focus), "meetings_today": meetings_today}
+
+
+def feel_write(row):
+    try:
+        FEEL_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(FEEL_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError as e:
+        log_error(f"feel log: {e}")
+
+
+def feel_rows():
+    """Every check-in, with its later "Better?" answer merged in."""
+    entries, by = [], {}
+    for r in read_jsonl(FEEL_LOG):
+        if r.get("kind") == "outcome":
+            e = by.get(r.get("id"))
+            if e is not None:
+                e.update(outcome=r.get("outcome"), outcome_note=r.get("note", ""), outcome_at=r.get("at"))
+        else:
+            entries.append(r)
+            by[r.get("id")] = r
+    return entries
+
+
+def feel_counts(rows):
+    counts = {}
+    for r in rows:
+        for labels in (r.get("tags") or {}).values():
+            for l in labels:
+                counts[l] = counts.get(l, 0) + 1
+    return counts
+
+
+def feel_heavy_recent(rows, current=(), days=14, now=None):
+    """Heavy states (hopeless, empty...) now and at least twice more in the last two weeks."""
+    if not FEEL_HEAVY & set(current):
+        return False
+    cut = ((now or datetime.now()) - timedelta(days=days)).isoformat()
+    n = sum(1 for r in rows if str(r.get("at", "")) >= cut
+            and FEEL_HEAVY & {l for v in (r.get("tags") or {}).values() for l in v})
+    return n >= 2
+
+
+def _feel_low(label):
+    return label if label.isupper() else label[:1].lower() + label[1:]
+
+
+def feel_mirror(tags):
+    """One line that puts the stack together: body, feeling, pull."""
+    body = [_feel_low(l) for l in tags.get("body", [])]
+    loads = []
+    for l in tags.get("load", []):
+        w = FEEL_LOAD_WORDS.get(feel_group(l), _feel_low(l))
+        if w not in loads:
+            loads.append(w)
+    pulls = tags.get("pull", [])
+    parts = []
+    if body:
+        parts.append("your body says " + join_names(body))
+    if loads:
+        parts.append("you feel " + join_names(loads))
+    if pulls:
+        want = FEEL_PULL.get(feel_group(pulls[0]), ("a way out",))[0]
+        parts.append(f"your brain wants {want} ({join_names([_feel_low(p) for p in pulls])})")
+    if not parts:
+        return ""
+    line = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + ", and " + parts[-1]
+    return line[0].upper() + line[1:] + "." + (" The pull is a signal, not the need." if pulls else "")
+
+
+def feel_prompts(tags):
+    """(key, question, hint) for the writing page, picked by the tags. "one" (pick a task) follows "tasks"."""
+    groups = {feel_group(l) for l in tags.get("load", [])}
+    out = []
+    if tags.get("body"):
+        out.append(("body", "Where do you feel it in your body?", "Chest, stomach, jaw, eyes. A word or two is enough."))
+    if "Heat" in groups:
+        out.append(("vent", "Write what you'd want to say.", "It's never sent. Say all of it."))
+    if "Fear" in groups:
+        out.append(("worry", "What's the worry, in one line?", "Then: what would you do if it happened?"))
+    if "Alone" in groups:
+        out.append(("who", "Who would you want to hear from?", "A name is enough."))
+    if groups & {"Low", "Self"}:
+        out.append(("kind", "What would you say to a friend who felt this?", "Now read it as if it's for you."))
+    out.append(("tasks", "Everything on your mind, one per line.", "Tasks, worries, anything. Get it out of your head."))
+    out.append(("one", "Pick one to start with.", "Not the most important. The one you can start now."))
+    if tags.get("pull"):
+        out.append(("promise", "What is the pull promising you?", "Rest? Relief? Not thinking for a while?"))
+        out.append(("give", "What's a 2-minute way to give yourself some of that?",
+                    "Lie down with your eyes closed, step outside, text a friend."))
+    return out
+
+
+def feel_task_lines(answers):
+    return [l.strip(" -*•\t") for l in (answers or {}).get("tasks", "").splitlines() if l.strip(" -*•\t")]
+
+
+def feel_plan(tags, answers=None, block=10):
+    """(steps, cost line) from fixed rules: body first, then the feeling, then the pull. Prep stays near 15 min
+    (only a first step, like the nap, may go past it). Each step is {text, min} plus nap or block."""
+    a = answers or {}
+    every = {l for v in tags.values() for l in v}
+    groups = {feel_group(l) for l in tags.get("load", [])}
+    pulls = tags.get("pull", [])
+    crunch = bool(every & FEEL_CRUNCH)
+    lines = feel_task_lines(a)
+    one = a.get("one") or (lines[0] if lines else "")
+    prep = []
+    if every & {"Hungry", "Skipped a meal"}:
+        prep.append(("Eat something real" + (", and plan the first step while you eat" if crunch else ""), 10, False))
+    if "Thirsty" in every:
+        prep.append(("Drink a full glass of water", 1, False))
+    if every & {"Too much caffeine", "Wired"}:
+        prep.append(("Water, then a slow 2 min walk", 3, False))
+    if every & FEEL_TIRED:
+        if crunch:
+            prep.append(("Water, splash your face, 2 min standing. Real rest goes on tonight's plan", 3, False))
+        else:
+            prep.append(("Nap 18 min", 18, True))
+    if every & FEEL_ACHE:
+        prep.append(("Stretch, look far away for 20 s, fix the room", 3, False))
+    if every & {"Aroused", "Restless"}:
+        prep.append(("Cold water on your face, then a 5 min walk", 6, False))
+    if "Heat" in groups:
+        prep.append(("Walk it off" if a.get("vent", "").strip() else "Write it out, then walk it off", 5, False))
+    if "Fear" in groups and not a.get("worry", "").strip():
+        prep.append(("Write the worry and one next step", 3, False))
+    if "Alone" in groups:
+        who = a.get("who", "").strip()
+        prep.append((f"Text {who}" if who else "Text someone you like", 2, False))
+    if "Pressure" in groups and not one:
+        prep.append(("Dump every task on paper, pick one", 3, False))
+    give = a.get("give", "").strip()
+    room = (2 if pulls else 3) - (1 if give else 0)
+    keep, total = [], 0
+    for step in prep + ([(give, 2, False)] if give else []):
+        if step[0] != give and len(keep) >= room:
+            continue
+        if keep and total + step[1] > 15:
+            continue
+        keep.append(step)
+        total += step[1]
+    steps = [dict(text=t, min=m, **({"nap": True} if nap else {})) for t, m, nap in keep]
+    if pulls:
+        steps.append({"text": f"{join_names(pulls)}: decide after the first block", "min": 0})
+    steps.append({"text": f"Work on {one}" if one else "Work on one thing", "min": block, "block": True})
+    cost = ""
+    if pulls:
+        hit = FEEL_PULL.get(feel_group(pulls[0]), ("", "it often takes longer than it promises"))[1]
+        cost = (f"{pulls[0]} now: {hit}. This plan: " +
+                (f"about {total} min, then you're working." if total else "you start working now."))
+    return steps, cost
+
+
+def feel_ai_text():
+    rows = feel_rows()
+    return FEEL_AI_PROMPT + "\n\n" + "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", len(rows)
+
+
+class FeelBreath(QWidget):
+    """A circle that grows for 4 s (in) and shrinks for 6 s (out). Still when Windows animations are off."""
+    IN, OUT = 4.0, 6.0
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(220, 220)
+        self.t0 = time.monotonic()
+        self.still = reduced_motion()
+
+    def phase(self):
+        """("in" or "out", 0..1 size) at this moment."""
+        t = (time.monotonic() - self.t0) % (self.IN + self.OUT)
+        if t < self.IN:
+            return "in", t / self.IN
+        return "out", 1 - (t - self.IN) / self.OUT
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        _, k = self.phase()
+        r = 70 if self.still else 40 + 60 * (0.5 - 0.5 * math.cos(math.pi * k))
+        c = QColor(C["brk"])
+        c.setAlpha(60)
+        p.setPen(QPen(QColor(C["brk"]), 2))
+        p.setBrush(c)
+        p.drawEllipse(QPointF(110, 110), r, r)
+
+
+class FeelWindow(QWidget):
+    """I feel off: name what's going on, breathe, write, get a short plan, and later "Better?". Covers the screen,
+    the rest dimmed. actions: start_focus(min), start_break(min), start_nap(min), timer_busy(), meetings_today(),
+    toast(msg, ms)."""
+    BREATH_S = 30
+    WRAP = 560
+
+    def __init__(self, store, actions):
+        super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setWindowTitle("I feel off")
+        self.store, self.actions = store, actions
+        self.card = QFrame(self)
+        self.card.setObjectName("feelCard")
+        self.card.setFixedWidth(620)
+        self.body = QVBoxLayout(self.card)
+        self.body.setContentsMargins(30, 26, 30, 22)
+        self.body.setSpacing(10)
+        outer = QVBoxLayout(self)
+        outer.addStretch(1)
+        mid = QHBoxLayout()
+        mid.addStretch(1)
+        mid.addWidget(self.card)
+        mid.addStretch(1)
+        outer.addLayout(mid)
+        outer.addStretch(1)
+        self.tick = QTimer(self)
+        self.tick.timeout.connect(self._breathe_tick)
+        self.page = ""
+        self.pending = []          # check-backs still to show: [(entry, due monotonic)]
+        # ponytail: a pending check-back lives in memory only, so a restart drops it (the entry stays logged)
+        self.reset()
+
+    # ------------------------------------------------------------ state
+    def reset(self):
+        self.tags = {row: [] for row, _, _ in FEEL_ROWS}
+        self.words, self.answers, self.block, self.park = "", {}, 10, True
+        self.more, self.pi, self._going = set(), 0, 1
+        self.entry_id = uuid.uuid4().hex[:10]
+
+    def open(self):
+        if self.isVisible() and self.page != "check":
+            force_foreground(self)
+            return
+        self.reset()
+        try:
+            meetings = int(self.actions.get("meetings_today", lambda: 0)())
+        except Exception:
+            meetings = 0
+        self.context = feel_context(meetings)
+        self.history = feel_rows()
+        counts, likely = feel_counts(self.history), feel_likely(self.context)
+        self.options = feel_options(self.store.settings)
+        self.order = {row: feel_rank(self.options[row], counts, likely) for row in self.options}
+        self._cover()
+        self.show_pick()
+        force_foreground(self)
+
+    def _cover(self):
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        self.setGeometry(screen.geometry())
+        self.setStyleSheet(f"""
+            QFrame#feelCard {{ background: {C['surface']}; border: 1px solid {C['border']}; border-radius: 16px; }}
+            QFrame#feelCard QLabel {{ color: {C['text']}; background: transparent; }}
+            QFrame#feelCard QLabel#feelDim {{ color: {C['dim']}; }}
+            QFrame#feelCard QLabel#feelRow {{ color: {C['dim']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; }}
+            QFrame#feelCard QLabel#feelHeavy {{ color: {C['warn']}; }}
+            QPushButton {{ color: {C['text']}; background: {C['surface_hi']}; border: 1px solid {C['border']};
+                           border-radius: 8px; padding: 6px 14px; }}
+            QPushButton:hover {{ border-color: {C['dim']}; }}
+            QPushButton#feelPrimary {{ background: {C['accent']}; border-color: {C['accent']}; color: white; }}
+            QPushButton#feelPrimary:disabled {{ background: {C['disabled']}; border-color: {C['disabled']}; }}
+            QPushButton#feelChip {{ border-radius: 13px; padding: 4px 11px; background: {C['field']}; }}
+            QPushButton#feelChip:checked {{ background: {C['brk_bg']}; border-color: {C['brk']}; color: {C['text']}; }}
+            QPushButton#feelMore, QPushButton#feelLink {{ border: none; background: transparent; color: {C['dim']};
+                           padding: 4px 6px; }}
+            QPushButton#feelMore:hover, QPushButton#feelLink:hover {{ color: {C['text']}; }}
+            QLineEdit, QPlainTextEdit {{ color: {C['text']}; background: {C['field']}; border: 1px solid {C['border']};
+                           border-radius: 8px; padding: 6px 8px; }}
+            QRadioButton, QCheckBox {{ color: {C['text']}; background: transparent; }}
+{seg_css()}""")
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        bg = QColor(C["bg"])
+        bg.setAlpha(150 if self.page == "check" else 235)
+        p.fillRect(self.rect(), bg)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        apply_share_privacy(self)
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape:
+            self.close_early()
+        else:
+            super().keyPressEvent(e)
+
+    # ------------------------------------------------------------ building blocks
+    def _clear(self):
+        self.tick.stop()
+        while self.body.count():
+            item = self.body.takeAt(0)
+            if item.widget():
+                item.widget().hide()
+                item.widget().deleteLater()
+
+    def _label(self, text, kind="", font=None, wrap=True):
+        lab = QLabel(text, self.card)
+        if kind:
+            lab.setObjectName(kind)
+        if font:
+            lab.setFont(font)
+        lab.setWordWrap(wrap)
+        return lab
+
+    def _title(self, text, sub=""):
+        self.body.addWidget(self._label(text, font=serif_font(26, italic=False)))
+        if sub:
+            self.body.addWidget(self._label(sub, "feelDim"))
+
+    def _button(self, text, fn, primary=False):
+        b = QPushButton(text, self.card)
+        b.setCursor(Qt.PointingHandCursor)
+        if primary:
+            b.setObjectName("feelPrimary")
+        b.clicked.connect(lambda _=False: fn())
+        return b
+
+    def _buttons(self, left=(), right=()):
+        w = QWidget(self.card)
+        hl = QHBoxLayout(w)
+        hl.setContentsMargins(0, 10, 0, 0)
+        for b in left:
+            hl.addWidget(b)
+        hl.addStretch(1)
+        for b in right:
+            hl.addWidget(b)
+        self.body.addWidget(w)
+        return w
+
+    def _wrap(self, widgets, parent=None):
+        """Chips in lines that fit the card (the codebase has no flow layout)."""
+        box = QWidget(parent or self.card)
+        v = QVBoxLayout(box)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(6)
+        line, used = None, self.WRAP
+        for w in widgets:
+            w.setParent(box)
+            need = w.sizeHint().width() + 6
+            if line is None or used + need > self.WRAP:
+                line = QHBoxLayout()
+                line.setSpacing(6)
+                line.addStretch(1)
+                v.addLayout(line)
+                used = 0
+            line.insertWidget(line.count() - 1, w)
+            used += need
+        return box
+
+    def _chip(self, row, label):
+        b = QPushButton(label, self.card)
+        b.setObjectName("feelChip")
+        b.setCheckable(True)
+        b.setChecked(label in self.tags[row])
+        b.setCursor(Qt.PointingHandCursor)
+        b.toggled.connect(lambda on, r=row, l=label: self._toggle(r, l, on))
+        return b
+
+    # ------------------------------------------------------------ 1: what's going on
+    def show_pick(self):
+        self._clear()
+        self.page = "pick"
+        self._title("What's going on?", "Tap what fits, in any row. Nothing has to be exact.")
+        self.search = QLineEdit(self.card)
+        self.search.setPlaceholderText("Or type it: hungry, deadline, want to scroll...")
+        self.search.setText(self.words)
+        self.search.textEdited.connect(self._search)
+        self.search.returnPressed.connect(self._search_enter)
+        self.body.addWidget(self.search)
+        self.found = QWidget(self.card)
+        QVBoxLayout(self.found).setContentsMargins(0, 0, 0, 0)
+        self.body.addWidget(self.found)
+        self.rows_box = QWidget(self.card)
+        QVBoxLayout(self.rows_box).setContentsMargins(0, 4, 0, 0)
+        self.body.addWidget(self.rows_box)
+        self.mirror = self._label("", font=serif_font(17))
+        self.body.addWidget(self.mirror)
+        self.next_btn = self._button("Next", self.show_breathe, primary=True)
+        self._buttons([self._button("Not now", self.close_early)], [self.next_btn])
+        self._fill_rows()
+        self._search(self.words)
+        self.search.setFocus()
+
+    def _visible(self, row):
+        order = self.order[row]
+        top = order[:FEEL_TOP]
+        return top + [l for l in self.tags[row] if l not in top]
+
+    def _fill_rows(self):
+        box = self.rows_box.layout()
+        while box.count():
+            w = box.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        for row, title, _ in FEEL_ROWS:
+            box.addWidget(self._label(title.upper(), "feelRow"))
+            if row in self.more:
+                for g, labels in self.options[row].items():
+                    box.addWidget(self._label(g, "feelDim"))
+                    box.addWidget(self._wrap([self._chip(row, l) for l in labels], self.rows_box))
+                less = self._button("Show fewer", lambda r=row: self._more(r, False))
+                less.setObjectName("feelMore")
+                box.addWidget(self._wrap([less], self.rows_box))
+            else:
+                shown = self._visible(row)
+                chips = [self._chip(row, l) for l in shown]
+                rest = len(self.order[row]) - len(shown)
+                if rest > 0:
+                    more = self._button(f"+ {rest} more", lambda r=row: self._more(r, True))
+                    more.setObjectName("feelMore")
+                    chips.append(more)
+                box.addWidget(self._wrap(chips, self.rows_box))
+        self._update_mirror()
+
+    def _more(self, row, on):
+        (self.more.add if on else self.more.discard)(row)
+        self._fill_rows()
+
+    def _toggle(self, row, label, on):
+        if on and label not in self.tags[row]:
+            self.tags[row].append(label)
+        elif not on and label in self.tags[row]:
+            self.tags[row].remove(label)
+        self._update_mirror()
+
+    def _update_mirror(self):
+        self.mirror.setText(feel_mirror(self.tags))
+        self.next_btn.setEnabled(any(self.tags.values()))
+
+    def _row_of(self, label):
+        return next(row for row, groups in self.options.items() for g in groups.values() if label in g)
+
+    def _search(self, text):
+        box = self.found.layout()
+        while box.count():
+            w = box.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        if not text.strip():
+            return
+        hits = feel_search(text, self.store.settings)
+        chips = []
+        for l in hits:
+            b = self._chip(self._row_of(l), l)
+            b.toggled.connect(lambda _on: self._fill_rows())
+            chips.append(b)
+        if chips:
+            box.addWidget(self._wrap(chips, self.found))
+        word = text.strip()
+        if len(word.split()) <= 3 and word.lower() not in {l.lower() for l in hits}:
+            adds = [self._label(f"Add \"{word[:30]}\" to", "feelDim", wrap=False)]
+            for row, title, _ in FEEL_ROWS:
+                b = self._button(title.split(" (")[0], lambda r=row, w_=word[:30]: self.add_own(r, w_))
+                b.setObjectName("feelLink")
+                adds.append(b)
+            box.addWidget(self._wrap(adds, self.found))
+        elif not hits:
+            box.addWidget(self._label("No match. Your words are kept with this check-in.", "feelDim"))
+
+    def _search_enter(self):
+        """Enter picks every tag the sentence holds and keeps the sentence in the log."""
+        self.words = self.search.text()
+        for l in feel_tag_text(self.search.text(), self.store.settings):
+            row = self._row_of(l)
+            if l not in self.tags[row]:
+                self.tags[row].append(l)
+        self._fill_rows()
+        self._search(self.search.text())
+
+    def add_own(self, row, word):
+        word = word.strip()
+        word = word[:1].upper() + word[1:]
+        if not word:
+            return
+        custom = self.store.settings.setdefault("feel_custom", {})
+        if word not in FEEL_INDEX and word not in custom.setdefault(row, []):
+            custom[row].append(word)
+            self.store.save()
+        self.options = feel_options(self.store.settings)
+        if word not in self.order[row]:
+            self.order[row].insert(0, word)
+        if word not in self.tags[row]:
+            self.tags[row].append(word)
+        self.search.clear()
+        self._search("")
+        self._fill_rows()
+
+    # ------------------------------------------------------------ 2: breathe
+    def show_breathe(self):
+        self._clear()
+        self.page = "breathe"
+        self._title("Breathe with the circle", "In for 4, out for 6. Thirty seconds, then you write.")
+        self.circle = FeelBreath(self.card)
+        holder = QWidget(self.card)
+        row = QHBoxLayout(holder)
+        row.addStretch(1)
+        row.addWidget(self.circle)
+        row.addStretch(1)
+        self.body.addWidget(holder)
+        self.breath_word = self._label("Breathe in", font=serif_font(20))
+        self.breath_word.setAlignment(Qt.AlignCenter)
+        self.body.addWidget(self.breath_word)
+        self._buttons([self._button("Back", self.show_pick)], [self._button("Skip", self.show_prompts)])
+        self.breath_t0 = time.monotonic()
+        self.tick.start(40)
+
+    def _breathe_tick(self):
+        if time.monotonic() - self.breath_t0 >= self.BREATH_S:
+            self.show_prompts()
+            return
+        self.circle.update()
+        self.breath_word.setText("Breathe in" if self.circle.phase()[0] == "in" else "Breathe out, slowly")
+
+    # ------------------------------------------------------------ 3: write
+    def show_prompts(self, start=0, going=1):
+        self.prompts = feel_prompts(self.tags)
+        self.pi, self._going = start, going
+        self._show_prompt()
+
+    def _show_prompt(self):
+        while 0 <= self.pi < len(self.prompts) and self.prompts[self.pi][0] == "one" \
+                and len(feel_task_lines(self.answers)) < 2:
+            lines = feel_task_lines(self.answers)
+            self.answers["one"] = lines[0] if lines else ""
+            self.pi += self._going
+        if self.pi < 0:
+            self.pi = 0
+            self.show_breathe()
+            return
+        if self.pi >= len(self.prompts):
+            self.show_plan()
+            return
+        self._clear()
+        self.page = "write"
+        key, question, hint = self.prompts[self.pi]
+        self.body.addWidget(self._label(f"{self.pi + 1} of {len(self.prompts)}", "feelRow"))
+        self.body.addWidget(self._label(question, font=serif_font(24, italic=False)))
+        self.body.addWidget(self._label(hint, "feelDim"))
+        self.edit = None
+        if key == "one":
+            lines = feel_task_lines(self.answers)
+            self.pick_group = QButtonGroup(self.card)
+            for i, line in enumerate(lines):
+                rb = QRadioButton(line, self.card)
+                rb.setFont(serif_font(17, italic=False))
+                rb.setChecked(line == self.answers.get("one", lines[0]))
+                self.pick_group.addButton(rb, i)
+                self.body.addWidget(rb)
+            self.park_box = QCheckBox(f"Park the other {len(lines) - 1} in my list", self.card)
+            self.park_box.setChecked(self.park)
+            self.body.addWidget(self.park_box)
+        else:
+            self.edit = QPlainTextEdit(self.card)
+            f = serif_font(18, italic=False)
+            self.edit.setFont(f)
+            self.edit.setMinimumHeight(200 if key in ("tasks", "vent") else 120)
+            self.edit.setPlainText(self.answers.get(key, ""))
+            self.body.addWidget(self.edit)
+            self.edit.setFocus()
+        self._buttons([self._button("Back", lambda: self._step(-1))],
+                      [self._button("Skip to the plan", self._to_plan),
+                       self._button("Next", lambda: self._step(1), primary=True)])
+
+    def _keep_answer(self):
+        if self.page != "write":
+            return
+        key = self.prompts[self.pi][0]
+        if key == "one":
+            lines = feel_task_lines(self.answers)
+            i = self.pick_group.checkedId()
+            self.answers["one"] = lines[i] if 0 <= i < len(lines) else (lines[0] if lines else "")
+            self.park = self.park_box.isChecked()
+        elif self.edit is not None:
+            text = self.edit.toPlainText().strip()
+            if text:
+                self.answers[key] = text
+            else:
+                self.answers.pop(key, None)
+
+    def _step(self, d):
+        self._keep_answer()
+        self._going = d
+        self.pi += d
+        self._show_prompt()
+
+    def _to_plan(self):
+        self._keep_answer()
+        lines = feel_task_lines(self.answers)
+        self.answers.setdefault("one", lines[0] if lines else "")
+        self.show_plan()
+
+    # ------------------------------------------------------------ 4: plan
+    def show_plan(self):
+        self._clear()
+        self.page = "plan"
+        self._title("Your next few minutes")
+        m = feel_mirror(self.tags)
+        if m:
+            self.body.addWidget(self._label(m, font=serif_font(16)))
+        self.steps_box = QWidget(self.card)
+        QVBoxLayout(self.steps_box).setContentsMargins(0, 6, 0, 0)
+        self.body.addWidget(self.steps_box)
+        seg_row = QWidget(self.card)
+        sl = QHBoxLayout(seg_row)
+        sl.setContentsMargins(0, 4, 0, 0)
+        sl.addWidget(self._label("Work block", "feelDim", wrap=False))
+        self.seg = Segmented([(5, "5 min"), (10, "10 min"), (15, "15 min")], self.block, seg_row)
+        self.seg.changed.connect(self._set_block)
+        sl.addWidget(self.seg)
+        sl.addStretch(1)
+        self.body.addWidget(seg_row)
+        self.cost = self._label("", "feelDim")
+        self.body.addWidget(self.cost)
+        if feel_heavy_recent(self.history, [l for v in self.tags.values() for l in v]):
+            self.body.addWidget(self._label("This has come up a few times lately. Talking to someone helps. "
+                                            "In the US, call or text 988 any time.", "feelHeavy"))
+        right = []
+        if self.tags["pull"]:
+            anyway = self._button("Do it anyway", lambda: self._finish("anyway", 30))
+            anyway.setToolTip("Go with the pull. It's logged, no judgment, and you'll get a \"Better?\" in 30 min.")
+            right.append(anyway)
+        right.append(self._button("Start", self.start, primary=True))
+        self._buttons([self._button("Back", lambda: self.show_prompts(len(feel_prompts(self.tags)) - 1, -1)),
+                       self._button("Close", lambda: self._finish("closed", 0))], right)
+        self._fill_steps()
+
+    def _set_block(self, minutes):
+        self.block = minutes
+        self._fill_steps()
+
+    def _fill_steps(self):
+        self.plan, cost = feel_plan(self.tags, self.answers, self.block)
+        box = self.steps_box.layout()
+        while box.count():
+            w = box.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        for i, st in enumerate(self.plan, 1):
+            when = f"   {st['min']} min" if st["min"] else ""
+            box.addWidget(self._label(f"{i}.  {st['text']}{when}", font=serif_font(17, italic=False)))
+        self.cost.setText(cost)
+        self.cost.setVisible(bool(cost))
+
+    def prep_min(self):
+        return sum(st["min"] for st in self.plan if not st.get("block"))
+
+    def start(self):
+        a, prep = self.actions, self.prep_min()
+        if a.get("timer_busy", lambda: False)():
+            a["toast"]("A timer is already running. Your plan is saved.", 3000)
+        elif self.plan and self.plan[0].get("nap"):
+            a["start_nap"](18)
+        elif prep:
+            a["start_break"](prep)
+        else:
+            a["start_focus"](self.block)
+        self._finish("start", prep + self.block)
+
+    # ------------------------------------------------------------ log and check back
+    def close_early(self):
+        if self.page == "check":
+            self.hide()
+            return
+        if any(self.tags.values()) or self.words.strip():
+            self._finish("closed", 0)
+        else:
+            self._clear()
+            self.page = ""
+            self.hide()
+
+    def entry(self, chose, delay):
+        return {"id": self.entry_id, "at": datetime.now().isoformat(timespec="seconds"), "context": self.context,
+                "tags": {k: list(v) for k, v in self.tags.items()}, "words": self.words.strip(),
+                "mirror": feel_mirror(self.tags), "answers": dict(self.answers),
+                "plan": [st["text"] for st in feel_plan(self.tags, self.answers, self.block)[0]],
+                "block": self.block, "chose": chose, "delay_min": delay}
+
+    def _finish(self, chose, delay):
+        self._keep_answer()
+        row = self.entry(chose, delay)
+        feel_write(row)
+        if self.park and self.answers.get("one"):
+            for line in feel_task_lines(self.answers):
+                if line != self.answers["one"]:
+                    self.store.new_task(line, source="private_note")
+        if delay:
+            self.pending.append(row)
+            QTimer.singleShot(int(delay * 60000), lambda r=row: self.check_back(r))
+        self._clear()
+        self.page = ""
+        self.hide()
+
+    def check_back(self, row):
+        if self.isVisible() and self.page != "check":      # mid check-in: ask again later
+            QTimer.singleShot(5 * 60000, lambda r=row: self.check_back(r))
+            return
+        if row in self.pending:
+            self.pending.remove(row)
+        self.checking = row
+        self._cover()
+        self._clear()
+        self.page = "check"
+        self._title("Better?")
+        if row.get("mirror"):
+            self.body.addWidget(self._label("Earlier: " + row["mirror"], "feelDim"))
+        self.note = QLineEdit(self.card)
+        self.note.setPlaceholderText("Anything to add? (optional)")
+        self.body.addWidget(self.note)
+        self._buttons([self._button("Ask me later", self.ask_later)],
+                      [self._button(t, lambda k=k: self.answer(k)) for k, t in
+                       (("no", "No"), ("a bit", "A bit"), ("yes", "Yes"))])
+        force_foreground(self)
+        self.update()
+
+    def ask_later(self):
+        row = self.checking
+        self.pending.append(row)
+        QTimer.singleShot(30 * 60000, lambda: self.check_back(row))
+        self._clear()
+        self.page = ""
+        self.hide()
+
+    def answer(self, outcome):
+        feel_write({"kind": "outcome", "id": self.checking.get("id"), "outcome": outcome,
+                    "note": self.note.text().strip(), "at": datetime.now().isoformat(timespec="seconds")})
+        self._clear()
+        self.page = ""
+        self.hide()
+        self.actions["toast"]("Logged. Thanks for checking in.", 2500)
 
 
 # ---------------------------------------------------------------- updates
@@ -26078,8 +28648,8 @@ def main():
             ctx.set_fs, ctx.set_priv, ctx.restart = set_fs, set_priv, restart
             ctx.hotkeys_stop = hotkeys.stop
             ctx.flags_changed = lambda: (holder["panel"].flags_changed(), holder["quickbox"].build_flags())
-            ctx.hotkeys_resume = lambda: hotkeys.apply(setting("hotkey_quick", DEFAULT_HOTKEY_QUICK),
-                                                       setting("hotkey_panel", DEFAULT_HOTKEY_PANEL))
+            ctx.hotkeys_resume = apply_hotkeys
+            ctx.open_feel, ctx.copy_feel = open_feel, copy_feel
             ctx.copy_export, ctx.open_analyses = copy_export, open_analyses
             ctx.nudges, ctx.noise, ctx.peek, ctx.media = holder["nudges"], holder["noise"], holder["peek"], holder["media"]
             ctx.noise_sync, ctx.noise_vol, ctx.start_tour = holder["noise_sync"], holder["noise_vol"], holder["start_tour"]
@@ -26094,6 +28664,7 @@ def main():
         panel_, quick_ = holder["panel"], holder["quickbox"]
         m.addAction("Full list" + ("  (hide)" if panel_.isVisible() else ""), panel_.toggle)
         m.addAction("Quick note", quick_.popup)
+        m.addAction("I feel off...", open_feel)
         if timer.running or timer.overrun_since:
             m.addSeparator()
             if timer.overrun_since and not timer.running:
@@ -26255,6 +28826,8 @@ def main():
         menu.addAction("Copy everything for AI", lambda: copy_export(None))
         menu.addAction("Copy as a file (everything)", lambda: copy_export(None, as_file=True))
         menu.addSeparator()
+        menu.addAction("Copy I feel off check-ins for AI", copy_feel)
+        menu.addSeparator()
         menu.addAction("Add AI analysis (paste the answer)...", lambda: open_analyses(new=True))
         n = len(load_analyses())
         menu.addAction(f"Open AI analyses ({n} saved)...", open_analyses)
@@ -26296,6 +28869,31 @@ def main():
     def start_timer(minutes, kind="focus"):
         timer.start(minutes, kind)
         bubble.refresh_shape()
+
+    def meetings_today():
+        today = datetime.now().date()
+        return sum(1 for e in calendar.events if e.get("start") and e["start"].date() == today)
+
+    def open_feel():
+        w = holder.get("feel")
+        if w is None:
+            w = holder["feel"] = FeelWindow(store, {
+                "start_focus": lambda n: start_timer(n, "focus"), "start_break": lambda n: start_timer(n, "break"),
+                "start_nap": start_nap, "timer_busy": lambda: timer.running, "meetings_today": meetings_today,
+                "toast": toast})
+        w.open()
+
+    def copy_feel():
+        text, n = feel_ai_text()
+        if not n:
+            toast("No I feel off check-ins yet.", 2500)
+            return
+        QGuiApplication.clipboard().setText(text)
+        toast(f"Copied {n} check-in{'s' if n != 1 else ''} with a question. Paste into your AI chat.", 4000)
+
+    def apply_hotkeys():
+        hotkeys.apply(setting("hotkey_quick", DEFAULT_HOTKEY_QUICK), setting("hotkey_panel", DEFAULT_HOTKEY_PANEL),
+                      setting("hotkey_feel", DEFAULT_HOTKEY_FEEL), setting("hotkey_calendar", DEFAULT_HOTKEY_CALENDAR))
 
     def start_nap(minutes):
         if timer.running:
@@ -26367,7 +28965,7 @@ def main():
             q, p = dlg.values()
             set_setting("hotkey_quick", q)
             set_setting("hotkey_panel", p)
-        hotkeys.apply(setting("hotkey_quick", DEFAULT_HOTKEY_QUICK), setting("hotkey_panel", DEFAULT_HOTKEY_PANEL))
+        apply_hotkeys()
 
     bubble = Bubble(build_menu)
     panel = Panel(store, bubble)
@@ -26390,9 +28988,14 @@ def main():
             if w is not None and w.isVisible() and not w.isActiveWindow():
                 w.take_keys()
                 return
+        if panel.isVisible() and not panel.isMinimized():
+            panel.hide()     # open = close, even when focus went elsewhere (a touchpad corner's tap clicks the app below)
+            return
         panel.toggle()
     hotkeys.panel.connect(panel_hotkey)
-    hotkeys.apply(setting("hotkey_quick", DEFAULT_HOTKEY_QUICK), setting("hotkey_panel", DEFAULT_HOTKEY_PANEL))
+    hotkeys.feel.connect(open_feel)
+    hotkeys.calendar.connect(lambda: getattr(panel, "open_calendar", lambda: None)())   # set once the bar exists
+    apply_hotkeys()
 
     bubble.show_count = setting("show_count", False)
     display_setting = setting("timer_display", "time")
@@ -26551,6 +29154,8 @@ def main():
     holder["meeting_badge"] = meeting_badge
     QTimer.singleShot(3000, lambda: (panel.winId(), meeting_badge.warm_up()))   # first opens stay instant too
     meeting_badge.open_settings = lambda: open_settings("calendar")
+    # the header's calendar button: the full calendar, or Settings > Calendar until one is connected
+    panel.open_calendar = lambda: meeting_badge.agenda.toggle() if calendar.connected else open_settings("calendar")
     meeting_badge.restart = restart
     guard = PresenceGuard(bubble, lambda: [panel, quickbox, confetti, session_card] +
                           ([holder["speech"]] if holder.get("speech") else []) +
