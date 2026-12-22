@@ -2,7 +2,7 @@
 
 **A small floating cloud for Windows that catches stray thoughts while you work, so you can stay on the thing in front of you.** Press a hotkey, type the thought, press Enter. Look at it at the break.
 
-### [Download for Windows](https://github.com/gmiqbal/ParkThatThought/releases/latest/download/ParkThatThought-Setup.exe) &nbsp;·&nbsp; [Get the Android app](https://github.com/gmiqbal/ParkThatThought/releases/download/android/Headroom.apk) (early version)
+### [Download for Windows](https://github.com/gmiqbal/Headroom/releases/latest/download/ParkThatThought-Setup.exe) &nbsp;·&nbsp; [Get the Android app](https://github.com/gmiqbal/Headroom/releases/download/android/Headroom.apk) (early version)
 
 Free and open source. Windows 10 or 11, about 40 MB, no admin rights. No sign-up: connecting Google is optional.
 
@@ -15,7 +15,7 @@ Free and open source. Windows 10 or 11, about 40 MB, no admin rights. No sign-up
 | **Catch thoughts** | [Quick note](#park-a-thought) from any app · [a list with steps, stars and deadlines](#the-list) · [links between notes](#links-and-shorthands) · [files, screenshots and links](#files-screenshots-and-links) · [search everything you ever parked](#thought-history) |
 | **Plan the day** | [Google Calendar in a three-day view](#your-calendar) · [weather by the hour](#weather) · [next meeting on screen, with Join](#next-meeting-always-in-view) · [camera and mic check](#camera-check) · [reminders](#reminders) |
 | **Protect focus** | [Focus timer on the cloud](#focus-rounds) · [app blocker](#block-distracting-apps) · [check-ins](#check-ins) · [noise or your own music](#background-sound) · [your stats](#your-stats) |
-| **Look after yourself** | [I feel off](#i-feel-off), for when something is wrong and you can't name it · [water and eye breaks](#water-and-eye-breaks) |
+| **Look after yourself** | [Water and eye breaks](#water-and-eye-breaks) |
 | **On your phone** | [Android app](#android-app) with the same notes, steps, stars and reminders · [sync through your own Google Drive](#sync-through-your-google-drive) |
 
 **On this page:** [Who it's for](#who-its-for) · [The tour](#the-tour) · [Install](#install) · [Keys and clicks](#keys-and-clicks) · [Privacy](#privacy) · [Updating](#updating) · [Uninstall](#uninstall) · [Questions](#questions) · [Run from source](#run-from-source) · [Support](#support) · [License](#license)
@@ -155,22 +155,6 @@ When you focus best, your longest run, what became of your thoughts, and how oft
 
 <img src="docs/stats.png" width="640" alt="Your stats: thoughts parked, hours focused, a calendar of active days and the best hours to focus">
 
-### I feel off
-
-Something is wrong, but you can't say what. Press **Ctrl+Alt+H**, or right-click the cloud and pick **I feel off**.
-
-1. Pick what fits: your body, the feeling, what's pulling at you, what set it off.
-2. Breathe for 30 seconds, or skip it.
-3. Write down what's on your mind and pick one thing. The rest goes to your list.
-
-<img src="docs/feel-off.png" width="700" alt="The I feel off window with tags picked for body, feeling, pull and cause, and a one-line summary underneath">
-
-You get a small plan: look after your body first, then 5, 10 or 15 minutes of work. **Start** runs it. Later it asks if you feel better.
-
-<img src="docs/feel-plan.png" width="700" alt="A four-step plan ending in a 10-minute work block, with Do it anyway and Start buttons">
-
-These check-ins stay on your PC. This is a way to get unstuck, not medical care.
-
 ### Water and eye breaks
 
 A small icon peeks out to remind you to rest your eyes every 20 minutes and drink water every 40. Clicks pass straight through it.
@@ -183,11 +167,11 @@ The same notes on your phone: tabs, steps, stars, tags, deadlines, photos and re
 
 **This is an early version (0.8).** It isn't on the Play Store, so you install it yourself. It needs Android 11 or newer.
 
-1. On your phone, open the [Android app download](https://github.com/gmiqbal/ParkThatThought/releases/download/android/Headroom.apk) (about 25 MB).
+1. On your phone, open the [Android app download](https://github.com/gmiqbal/Headroom/releases/download/android/Headroom.apk) (about 25 MB).
 2. Android asks you to allow installs from your browser. Allow it and open the file.
 3. Sign in with the same Google account you connected on the PC.
 
-It checks GitHub for its own updates. The calendar, app blocker and I feel off are on Windows only for now.
+It checks GitHub for its own updates. The calendar and app blocker are on Windows only for now.
 
 ### Sync through your Google Drive
 
@@ -211,7 +195,7 @@ https://github.com/user-attachments/assets/a64c7b7c-dccb-46dc-8da6-4e4af4c51c2d
 
 ## Install
 
-1. **[Download the installer](https://github.com/gmiqbal/ParkThatThought/releases/latest/download/ParkThatThought-Setup.exe)** and open it.
+1. **[Download the installer](https://github.com/gmiqbal/Headroom/releases/latest/download/ParkThatThought-Setup.exe)** and open it.
 2. If Windows shows a blue box, **"Windows protected your PC"**, click **More info**, then **Run anyway**.
 3. The cloud appears on the right edge of your screen, and a short tour starts.
 
@@ -220,7 +204,7 @@ You don't need admin rights or Python. It adds a Start menu entry and a desktop 
 **Why the blue box?** Windows shows it for apps that aren't signed with a paid yearly certificate, and this free app doesn't have one. You can check it yourself:
 
 - All of the app's code is in one file, [parking_lot.py](parking_lot.py).
-- The installer is built from this code and attached to each [release](https://github.com/gmiqbal/ParkThatThought/releases).
+- The installer is built from this code and attached to each [release](https://github.com/gmiqbal/Headroom/releases).
 - It installs only in your user folder and never asks for admin rights.
 
 If you'd rather not run it, [run it from source](#run-from-source).
@@ -234,7 +218,6 @@ You can change the hotkeys in **Settings > Controls**.
 | **Ctrl+Alt+P** | Quick note |
 | **Ctrl+Alt+L**, or click the cloud | Open the list |
 | **Ctrl+Alt+C** | Open the calendar |
-| **Ctrl+Alt+H** | I feel off |
 | Scribble the mouse left and right | Open the list |
 | Drag something onto the cloud | Save it as a note |
 | Right-click the cloud | Everything else, settings included |
@@ -261,10 +244,10 @@ This is what the app talks to, and when:
 - **One exception for phone alerts.** If you also set up the optional phone page (a script in your own Google account), its reminders go through ntfy.sh with the note's title. Anyone who knows your ntfy topic name can read those messages, so keep the name private.
 - **Google sign-in** is stored encrypted for your Windows account. **Disconnect** removes it from the PC. Copies already in Drive stay there until you delete them in Google Drive's settings, under **Manage apps**.
 - **Calendar events** are kept in memory only and never written to disk.
-- **I feel off** check-ins and camera check photos never leave your PC.
+- Camera check photos never leave your PC.
 - **Screen shares and screenshots** don't show the app, unless you switch that off.
 
-Your data is in `%LOCALAPPDATA%\ParkThatThought\parking_lot_data`. More in the [privacy policy](https://gmiqbal.github.io/ParkThatThought/privacy.html).
+Your data is in `%LOCALAPPDATA%\ParkThatThought\parking_lot_data`. More in the [privacy policy](https://gmiqbal.github.io/Headroom/privacy.html).
 
 ## Updating
 
@@ -282,9 +265,9 @@ Go to **Windows Settings > Apps > Installed apps > Headroom > Uninstall**. Your 
 
 **Does it work on a Mac or Linux?** Not properly. It runs from source, but some parts only work on Windows.
 
-**I installed it and nothing appears.** Double-click the desktop icon. If there's still no cloud, look for `error.log` in `%LOCALAPPDATA%\ParkThatThought\parking_lot_data` and [open an issue](https://github.com/gmiqbal/ParkThatThought/issues) with what it says.
+**I installed it and nothing appears.** Double-click the desktop icon. If there's still no cloud, look for `error.log` in `%LOCALAPPDATA%\ParkThatThought\parking_lot_data` and [open an issue](https://github.com/gmiqbal/Headroom/issues) with what it says.
 
-**My antivirus complains.** New unsigned apps sometimes set off false alarms. Please [open an issue](https://github.com/gmiqbal/ParkThatThought/issues) with the name of the antivirus and the message.
+**My antivirus complains.** New unsigned apps sometimes set off false alarms. Please [open an issue](https://github.com/gmiqbal/Headroom/issues) with the name of the antivirus and the message.
 
 **A hotkey does nothing.** Another app is probably using it. Pick a different one in **Settings > Controls**.
 
@@ -295,8 +278,8 @@ Go to **Windows Settings > Apps > Installed apps > Headroom > Uninstall**. Your 
 You need Python and Git.
 
 ```
-git clone https://github.com/gmiqbal/ParkThatThought.git
-cd ParkThatThought
+git clone https://github.com/gmiqbal/Headroom.git
+cd Headroom
 pip install -r requirements.txt
 python parking_lot.py
 ```
@@ -305,7 +288,7 @@ Run `git pull` to update. Run this way, your notes are kept beside the script. I
 
 ## Support
 
-If it helps you, a coffee or a star on this page helps me keep going. Bugs and ideas go in [issues](https://github.com/gmiqbal/ParkThatThought/issues).
+If it helps you, a coffee or a star on this page helps me keep going. Bugs and ideas go in [issues](https://github.com/gmiqbal/Headroom/issues).
 
 [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/gmiqbal)
 

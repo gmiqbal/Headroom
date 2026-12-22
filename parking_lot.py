@@ -92,9 +92,11 @@ APP_NAME = "Headroom"   # display name only; files, folders and IDs keep the old
 OLD_APP_NAME = "Park That Thought"   # keep: 1.7.2 and older only take an update that contains this line
 APP_TAGLINE = "Capture thoughts, plan your day, block distractions."
 APP_FEATURES = "Quick notes \u00B7 Tasks \u00B7 Calendar \u00B7 Meeting bar \u00B7 Focus timer \u00B7 App blocker \u00B7 Drop shelf \u00B7 Daily snap \u00B7 Check-ins"
-APP_VERSION = "1.9"
+APP_VERSION = "1.9.1"
 CHANGELOG = (   # Settings > About > Update log, newest first; the top one is APP_VERSION. (version, date, title, lines)
-    ("1.9", "22 Dec 2026", "For when you feel off", ("I feel off (Ctrl+Alt+H): pick what fits, breathe for 30 seconds and get a small plan. It stays on this PC.",
+    ("1.9.1", "22 Dec 2026", "New address on GitHub", ("Headroom now lives at github.com/gmiqbal/Headroom. Updates keep working from there.",
+                                                      "A focus or break typed as a time (11:59 pm) no longer sometimes ends a minute early.")),
+    ("1.9", "22 Dec 2026", "Weather, shorthands and photo sync", (
                            "Weather in the three-day view: type your city in Settings > Calendar, then hover an hour.",
                            "Your next meeting as a pill under the cloud (Settings > Calendar > Meeting bar > Placement).",
                            "Shorthands: give a note a short key like dd, then dd.write email adds a step under it.",
@@ -171,12 +173,12 @@ APP_STORY = ("I made it in grad school. Between courses, research, chores and ho
              "kept showing up while I worked on another. Acting on one took five minutes, but it cost me the "
              "focus I had, and getting that back took much longer. So I wanted a place to drop a thought in two "
              "seconds and trust it would be there at the break.")
-GITHUB_URL = "https://github.com/gmiqbal/ParkThatThought"
-UPDATE_URL = "https://raw.githubusercontent.com/gmiqbal/ParkThatThought/main/parking_lot.py"   # Restart / update
-LATEST_API = "https://api.github.com/repos/gmiqbal/ParkThatThought/releases/latest"   # the exe's Restart / update
+GITHUB_URL = "https://github.com/gmiqbal/Headroom"
+UPDATE_URL = "https://raw.githubusercontent.com/gmiqbal/Headroom/main/parking_lot.py"   # Restart / update
+LATEST_API = "https://api.github.com/repos/gmiqbal/Headroom/releases/latest"   # the exe's Restart / update
 SETUP_NAME = "ParkThatThought-Setup.exe"   # the installer attached to each GitHub release
 SETUP_PATH = Path(os.environ.get("TEMP", str(APP_DIR))) / SETUP_NAME   # a newer one lands here
-PRIVACY_URL = "https://gmiqbal.github.io/ParkThatThought/privacy.html"   # Settings: Privacy & data, Google Calendar
+PRIVACY_URL = "https://gmiqbal.github.io/Headroom/privacy.html"   # Settings: Privacy & data, Google Calendar
 COFFEE_URL = "https://buymeacoffee.com/gmiqbal"   # About > Buy me a coffee
 RESCUE_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "ParkingLotRescue"
 RESCUE_FILE = RESCUE_DIR / "tasks.rescue.json"
@@ -210,10 +212,8 @@ SCRIBBLE_MAX_TILT = 0.84      # sideways drift allowed per stroke (0.84 = about 
 # Default global hotkeys (change them any time: right-click the circle > Hotkeys...).
 DEFAULT_HOTKEY_QUICK = "Ctrl+Alt+P"   # private one-line quick note
 DEFAULT_HOTKEY_PANEL = "Ctrl+Alt+L"   # full list
-DEFAULT_HOTKEY_FEEL = "Ctrl+Alt+H"    # I feel off (H for help)
 DEFAULT_HOTKEY_CALENDAR = "Ctrl+Alt+C"   # full calendar
 HOTKEY_ROWS = (("hotkey_quick", "Quick note", DEFAULT_HOTKEY_QUICK), ("hotkey_panel", "Full list", DEFAULT_HOTKEY_PANEL),
-               ("hotkey_feel", "I feel off", DEFAULT_HOTKEY_FEEL),
                ("hotkey_calendar", "Full calendar", DEFAULT_HOTKEY_CALENDAR))
 DEFAULT_FOCUS_MIN = 25
 DEFAULT_BREAK_MIN = 5
@@ -298,7 +298,6 @@ def nap_presets(settings):
         return list(DEFAULT_NAP_PRESETS)
 NTFY_SERVER = "https://ntfy.sh"   # free push notifications to your phone (ntfy app), no account
 FOCUS_LOG = DATA_DIR / "focus_log.jsonl"
-FEEL_LOG = DATA_DIR / "feel_log.jsonl"     # I feel off check-ins, one JSON line each; stays on this PC
 THOUGHT_LOG = DATA_DIR / "thought_log.jsonl"   # append-only history of every thought, never pruned
 EXPORT_DIR = DATA_DIR / "exports"
 AI_NOTES = DATA_DIR / "ai_analyses.jsonl"   # AI analyses you saved back, fed into the next export
@@ -1091,17 +1090,17 @@ def hotkey_listener(mapping):
 class HotkeyManager(QObject):
     quick = Signal()
     panel = Signal()
-    feel = Signal()
     calendar = Signal()
 
     def __init__(self):
         super().__init__()
         self.h = None
 
-    def apply(self, quick_seq, panel_seq, feel_seq="", calendar_seq=""):
+    def apply(self, quick_seq, panel_seq,
+              calendar_seq=""):
         self.stop()
         mapping = {}
-        for seq, sig in ((quick_seq, self.quick), (panel_seq, self.panel), (feel_seq, self.feel),
+        for seq, sig in ((quick_seq, self.quick), (panel_seq, self.panel),
                          (calendar_seq, self.calendar)):
             combo = qt_to_pynput(seq)
             if combo and combo not in mapping:
@@ -4848,7 +4847,8 @@ class MinSpin(QDoubleSpinBox):
 
     def textFromValue(self, v):
         if self.till:
-            at = datetime.now() + timedelta(minutes=till_minutes(self.till))
+            now = datetime.now()     # read once: two reads could show 11:59 as 11:58, and the round then ended there
+            at = now + timedelta(minutes=till_minutes(self.till, now))
             return f"{at:%I:%M}".lstrip("0")      # 7:00, 11:59: the field fits no am/pm
         return fmt_min(v)
 
@@ -27350,13 +27350,6 @@ class SettingsWindow(QWidget):
         self._row(gl, "Copy for AI", "Your thoughts with instructions, to paste into an AI chat.", box)
         self._row(gl, "AI analyses", "Save an AI's answer so the next one doesn't repeat it.",
                   self._button("Open...", ctx.open_analyses))
-        gl = self._group(v, "I feel off")
-        hk = self._s("hotkey_feel", DEFAULT_HOTKEY_FEEL)
-        self._row(gl, "I feel off", "Name what's going on and get a short plan. " +
-                  (f"{hk}, or right-click the circle." if hk else "Right-click the circle."),
-                  self._button("Open", ctx.open_feel))
-        self._row(gl, "Copy for AI", "Every check-in with a question about your patterns, to paste into an AI chat. "
-                  "Kept on this PC in feel_log.jsonl.", self._button("Copy", ctx.copy_feel))
         self._row(gl, "Data folder", str(DATA_DIR), self._button("Open", lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(str(DATA_DIR)))))
         sync = getattr(QApplication.instance(), "_drive_sync", None)
@@ -27506,902 +27499,6 @@ class HotkeyDialog(QDialog):
         self.accept()
 
 
-# ---------------------------------------------------------------- I feel off
-# Name what's going on (body, feeling, pull, trigger), breathe, write, get a short plan from fixed rules.
-# Everything goes to FEEL_LOG so an AI can look for patterns later (Copy for AI); nothing is sent anywhere.
-FEEL_ROWS = (
-    ("body", "Body", {
-        "Fuel": ("Hungry", "Thirsty", "Low after eating", "Too much caffeine", "Skipped a meal"),
-        "Energy": ("Tired", "Sleepy", "Overworked", "Drained", "Wired", "Heavy"),
-        "Discomfort": ("Sore", "Sick", "Headache", "Eyes strained", "Tense", "Cold", "Hot", "Haven't moved"),
-        "Drive": ("Restless", "Aroused")}),
-    ("load", "Feeling", {
-        "Pressure": ("Too much to do", "Time crunch", "Behind", "Overwhelmed", "Stuck", "Confused"),
-        "Fear": ("Worried", "Anxious", "Scared", "Not good enough"),
-        "Heat": ("Angry", "Irritated", "Frustrated", "Resentful", "Jealous"),
-        "Low": ("Sad", "Disappointed", "Hopeless", "Empty", "Numb"),
-        "Alone": ("Lonely", "Left out", "Homesick", "Rejected"),
-        "Self": ("Guilty", "Embarrassed", "Ashamed"),
-        "Flat": ("Bored", "Unsettled")}),
-    ("pull", "Pulling me toward", {
-        "Escape": ("Scroll", "Short videos", "YouTube", "Rewatch a show", "Game", "PMO"),
-        "Comfort": ("Junk food", "Overeat", "Sleep it off", "Shop"),
-        "Busy-escape": ("Tool tinkering", "Check messages", "News", "Plan instead of do"),
-        "Push away": ("Avoid it all", "Snap at someone")}),
-    ("what", "What set it off (optional)", {
-        "Day": ("Bad sleep", "Long day at the screen", "Alone all day", "Skipped gym"),
-        "People": ("Argument", "Criticism", "No reply", "Saw others doing better"),
-        "Work": ("Deadline", "Hard problem", "Bad result", "Email I'm avoiding")}),
-)
-FEEL_INDEX = {l: (row, g) for row, _, groups in FEEL_ROWS for g, labels in groups.items() for l in labels}
-# Everyday words for a tag. Keys of 5+ letters match the start of a word (exhausted, panicking); shorter ones
-# match the whole word only, so "late" never catches "lately".
-FEEL_SYNONYMS = {"starv": "Hungry", "famish": "Hungry", "exhaust": "Tired", "knackered": "Tired",
-                 "burnt": "Drained", "burned": "Drained", "horny": "Aroused", "fap": "PMO", "fapp": "PMO",
-                 "fapping": "PMO", "porn": "PMO", "reels": "Short videos", "tiktok": "Short videos",
-                 "insta": "Scroll", "nervous": "Anxious", "panic": "Anxious", "pissed": "Angry", "mad": "Angry",
-                 "annoy": "Irritated", "due": "Time crunch", "late": "Behind", "lost": "Confused",
-                 "dumb": "Not good enough", "stupid": "Not good enough", "worthless": "Not good enough",
-                 "alone": "Lonely", "miss": "Homesick", "missing": "Homesick", "obsidian": "Tool tinkering",
-                 "setup": "Tool tinkering", "procrast": "Avoid it all", "down": "Sad", "blah": "Empty",
-                 "ignored": "No reply"}
-FEEL_PHRASES = {"can't focus": "Unsettled", "cant focus": "Unsettled", "don't get": "Confused",
-                "dont get": "Confused"}
-FEEL_HEAVY = {"Hopeless", "Empty", "Numb", "Ashamed", "Rejected"}
-FEEL_TOP = 6
-FEEL_LOAD_WORDS = {"Pressure": "under pressure", "Fear": "worried", "Heat": "angry", "Low": "low",
-                   "Alone": "lonely", "Self": "down on yourself", "Flat": "flat"}
-FEEL_PULL = {"Escape": ("the quickest relief", "often 30 to 60 min gone, low energy after"),
-             "Comfort": ("comfort", "a short lift, then often heavier"),
-             "Busy-escape": ("feeling busy without the hard part", "feels like work while the real task waits"),
-             "Push away": ("distance from it", "the pile is still there after")}
-FEEL_CRUNCH = {"Too much to do", "Time crunch", "Behind", "Deadline"}
-FEEL_TIRED = {"Tired", "Sleepy", "Overworked", "Drained", "Heavy", "Low after eating"}
-FEEL_ACHE = {"Sore", "Sick", "Headache", "Eyes strained", "Tense", "Cold", "Hot", "Haven't moved"}
-FEEL_AI_PROMPT = (
-    "These are my \"I feel off\" check-ins from the app Headroom, one JSON object per line. Each has what my body "
-    "felt (tags.body), the feeling (tags.load), what I was pulled toward (tags.pull), what set it off (tags.what), "
-    "my own words, what I wrote (answers), the plan it gave me, what I chose (start, anyway, closed), the context "
-    "(hour, weekday, hours since my last break, focus minutes and meetings that day) and, when I answered, whether "
-    "I felt better after (outcome: yes, a bit, no).\n"
-    "Find the patterns: which body states come before which pulls, times of day and days of the week, triggers "
-    "that repeat, which plans helped and which didn't. Then give me three specific changes to try this week, plain "
-    "and short. Don't diagnose me.")
-
-
-def feel_options(settings=None):
-    """{row: {group: labels}}, with your own tags as a "Yours" group."""
-    custom = (settings or {}).get("feel_custom", {})
-    out = {}
-    for row, _, groups in FEEL_ROWS:
-        out[row] = dict(groups)
-        mine = tuple(l for l in custom.get(row, []) if l not in FEEL_INDEX)
-        if mine:
-            out[row]["Yours"] = mine
-    return out
-
-
-def feel_group(label):
-    return FEEL_INDEX.get(label, ("", "Yours"))[1]
-
-
-def feel_tag_text(text, settings=None):
-    """The tags a free sentence holds: whole labels, everyday words (FEEL_SYNONYMS), near spellings (hungy)."""
-    low = text.lower()
-    labels = [l for groups in feel_options(settings).values() for g in groups.values() for l in g]
-    found = []
-
-    def add(l):
-        if l not in found:
-            found.append(l)
-    for phrase, l in FEEL_PHRASES.items():
-        if phrase in low:
-            add(l)
-    for l in labels:
-        if re.search(r"\b" + re.escape(l.lower()) + r"\b", low):
-            add(l)
-    singles = {l.lower(): l for l in labels if " " not in l}
-    for w in re.findall(r"[a-z']+", low):
-        hit = next((l for k, l in FEEL_SYNONYMS.items() if w == k or (len(k) >= 5 and w.startswith(k))), None)
-        if hit:
-            add(hit)
-        elif len(w) >= 4:
-            near = difflib.get_close_matches(w, list(singles), 1, 0.8)
-            if near:
-                add(singles[near[0]])
-    return found
-
-
-def feel_search(text, settings=None):
-    """The picker's search: the sentence's tags first, then labels holding the typed letters."""
-    labels = [l for groups in feel_options(settings).values() for g in groups.values() for l in g]
-    out = feel_tag_text(text, settings)
-    for l in near_matches(text, labels)[:8]:
-        if l not in out:
-            out.append(l)
-    return out if text.strip() else []
-
-
-def feel_likely(context):
-    """Tags that fit the hour and the day so far, ranked up in the picker."""
-    likely = set()
-    hour = context.get("hour", 12)
-    if hour >= 23 or hour < 5:
-        likely |= {"Tired", "Sleepy", "Bad sleep"}
-    if hour in (12, 13, 19, 20):
-        likely |= {"Hungry", "Skipped a meal"}
-    since, focus = context.get("since_break_h"), context.get("focus_min_today", 0)
-    if (since is not None and since >= 2 and focus >= 60) or focus >= 180:
-        likely |= {"Overworked", "Eyes strained", "Haven't moved", "Long day at the screen"}
-    if context.get("meetings_today", 0) >= 3:
-        likely.add("Drained")
-    return likely
-
-
-def feel_rank(groups, counts, likely, picked=()):
-    """A row's tags, best first: picked, then likely now (x3) plus how often you've picked it (up to 6), then one
-    from each group in turn so the first six are spread out."""
-    lists = [list(g) for g in groups.values()]
-    base = []
-    while any(lists):
-        for g in lists:
-            if g:
-                base.append(g.pop(0))
-    order = {l: i for i, l in enumerate(base)}
-    return sorted(base, key=lambda l: (l not in picked, -(3 * (l in likely) + min(counts.get(l, 0), 6)), order[l]))
-
-
-def feel_context(meetings_today=0, now=None):
-    now = now or datetime.now()
-    today, since, focus = now.date().isoformat(), None, 0.0
-    for r in read_jsonl(FOCUS_LOG):
-        end = str(r.get("end", ""))
-        if r.get("kind") == "break" and end:
-            try:
-                h = (now - datetime.fromisoformat(end)).total_seconds() / 3600
-            except ValueError:
-                continue
-            since = h if since is None else min(since, h)
-        elif r.get("kind", "focus") == "focus" and end.startswith(today):
-            focus += r.get("focused_min", 0) or 0
-    return {"hour": now.hour, "weekday": now.strftime("%a"),
-            "since_break_h": round(since, 1) if since is not None else None,
-            "focus_min_today": round(focus), "meetings_today": meetings_today}
-
-
-def feel_write(row):
-    try:
-        FEEL_LOG.parent.mkdir(parents=True, exist_ok=True)
-        with open(FEEL_LOG, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    except OSError as e:
-        log_error(f"feel log: {e}")
-
-
-def feel_rows():
-    """Every check-in, with its later "Better?" answer merged in."""
-    entries, by = [], {}
-    for r in read_jsonl(FEEL_LOG):
-        if r.get("kind") == "outcome":
-            e = by.get(r.get("id"))
-            if e is not None:
-                e.update(outcome=r.get("outcome"), outcome_note=r.get("note", ""), outcome_at=r.get("at"))
-        else:
-            entries.append(r)
-            by[r.get("id")] = r
-    return entries
-
-
-def feel_counts(rows):
-    counts = {}
-    for r in rows:
-        for labels in (r.get("tags") or {}).values():
-            for l in labels:
-                counts[l] = counts.get(l, 0) + 1
-    return counts
-
-
-def feel_heavy_recent(rows, current=(), days=14, now=None):
-    """Heavy states (hopeless, empty...) now and at least twice more in the last two weeks."""
-    if not FEEL_HEAVY & set(current):
-        return False
-    cut = ((now or datetime.now()) - timedelta(days=days)).isoformat()
-    n = sum(1 for r in rows if str(r.get("at", "")) >= cut
-            and FEEL_HEAVY & {l for v in (r.get("tags") or {}).values() for l in v})
-    return n >= 2
-
-
-def _feel_low(label):
-    return label if label.isupper() else label[:1].lower() + label[1:]
-
-
-def feel_mirror(tags):
-    """One line that puts the stack together: body, feeling, pull."""
-    body = [_feel_low(l) for l in tags.get("body", [])]
-    loads = []
-    for l in tags.get("load", []):
-        w = FEEL_LOAD_WORDS.get(feel_group(l), _feel_low(l))
-        if w not in loads:
-            loads.append(w)
-    pulls = tags.get("pull", [])
-    parts = []
-    if body:
-        parts.append("your body says " + join_names(body))
-    if loads:
-        parts.append("you feel " + join_names(loads))
-    if pulls:
-        want = FEEL_PULL.get(feel_group(pulls[0]), ("a way out",))[0]
-        parts.append(f"your brain wants {want} ({join_names([_feel_low(p) for p in pulls])})")
-    if not parts:
-        return ""
-    line = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + ", and " + parts[-1]
-    return line[0].upper() + line[1:] + "." + (" The pull is a signal, not the need." if pulls else "")
-
-
-def feel_prompts(tags):
-    """(key, question, hint) for the writing page, picked by the tags. "one" (pick a task) follows "tasks"."""
-    groups = {feel_group(l) for l in tags.get("load", [])}
-    out = []
-    if tags.get("body"):
-        out.append(("body", "Where do you feel it in your body?", "Chest, stomach, jaw, eyes. A word or two is enough."))
-    if "Heat" in groups:
-        out.append(("vent", "Write what you'd want to say.", "It's never sent. Say all of it."))
-    if "Fear" in groups:
-        out.append(("worry", "What's the worry, in one line?", "Then: what would you do if it happened?"))
-    if "Alone" in groups:
-        out.append(("who", "Who would you want to hear from?", "A name is enough."))
-    if groups & {"Low", "Self"}:
-        out.append(("kind", "What would you say to a friend who felt this?", "Now read it as if it's for you."))
-    out.append(("tasks", "Everything on your mind, one per line.", "Tasks, worries, anything. Get it out of your head."))
-    out.append(("one", "Pick one to start with.", "Not the most important. The one you can start now."))
-    if tags.get("pull"):
-        out.append(("promise", "What is the pull promising you?", "Rest? Relief? Not thinking for a while?"))
-        out.append(("give", "What's a 2-minute way to give yourself some of that?",
-                    "Lie down with your eyes closed, step outside, text a friend."))
-    return out
-
-
-def feel_task_lines(answers):
-    return [l.strip(" -*•\t") for l in (answers or {}).get("tasks", "").splitlines() if l.strip(" -*•\t")]
-
-
-def feel_plan(tags, answers=None, block=10):
-    """(steps, cost line) from fixed rules: body first, then the feeling, then the pull. Prep stays near 15 min
-    (only a first step, like the nap, may go past it). Each step is {text, min} plus nap or block."""
-    a = answers or {}
-    every = {l for v in tags.values() for l in v}
-    groups = {feel_group(l) for l in tags.get("load", [])}
-    pulls = tags.get("pull", [])
-    crunch = bool(every & FEEL_CRUNCH)
-    lines = feel_task_lines(a)
-    one = a.get("one") or (lines[0] if lines else "")
-    prep = []
-    if every & {"Hungry", "Skipped a meal"}:
-        prep.append(("Eat something real" + (", and plan the first step while you eat" if crunch else ""), 10, False))
-    if "Thirsty" in every:
-        prep.append(("Drink a full glass of water", 1, False))
-    if every & {"Too much caffeine", "Wired"}:
-        prep.append(("Water, then a slow 2 min walk", 3, False))
-    if every & FEEL_TIRED:
-        if crunch:
-            prep.append(("Water, splash your face, 2 min standing. Real rest goes on tonight's plan", 3, False))
-        else:
-            prep.append(("Nap 18 min", 18, True))
-    if every & FEEL_ACHE:
-        prep.append(("Stretch, look far away for 20 s, fix the room", 3, False))
-    if every & {"Aroused", "Restless"}:
-        prep.append(("Cold water on your face, then a 5 min walk", 6, False))
-    if "Heat" in groups:
-        prep.append(("Walk it off" if a.get("vent", "").strip() else "Write it out, then walk it off", 5, False))
-    if "Fear" in groups and not a.get("worry", "").strip():
-        prep.append(("Write the worry and one next step", 3, False))
-    if "Alone" in groups:
-        who = a.get("who", "").strip()
-        prep.append((f"Text {who}" if who else "Text someone you like", 2, False))
-    if "Pressure" in groups and not one:
-        prep.append(("Dump every task on paper, pick one", 3, False))
-    give = a.get("give", "").strip()
-    room = (2 if pulls else 3) - (1 if give else 0)
-    keep, total = [], 0
-    for step in prep + ([(give, 2, False)] if give else []):
-        if step[0] != give and len(keep) >= room:
-            continue
-        if keep and total + step[1] > 15:
-            continue
-        keep.append(step)
-        total += step[1]
-    steps = [dict(text=t, min=m, **({"nap": True} if nap else {})) for t, m, nap in keep]
-    if pulls:
-        steps.append({"text": f"{join_names(pulls)}: decide after the first block", "min": 0})
-    steps.append({"text": f"Work on {one}" if one else "Work on one thing", "min": block, "block": True})
-    cost = ""
-    if pulls:
-        hit = FEEL_PULL.get(feel_group(pulls[0]), ("", "it often takes longer than it promises"))[1]
-        cost = (f"{pulls[0]} now: {hit}. This plan: " +
-                (f"about {total} min, then you're working." if total else "you start working now."))
-    return steps, cost
-
-
-def feel_ai_text():
-    rows = feel_rows()
-    return FEEL_AI_PROMPT + "\n\n" + "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", len(rows)
-
-
-class FeelBreath(QWidget):
-    """A circle that grows for 4 s (in) and shrinks for 6 s (out). Still when Windows animations are off."""
-    IN, OUT = 4.0, 6.0
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(220, 220)
-        self.t0 = time.monotonic()
-        self.still = reduced_motion()
-
-    def phase(self):
-        """("in" or "out", 0..1 size) at this moment."""
-        t = (time.monotonic() - self.t0) % (self.IN + self.OUT)
-        if t < self.IN:
-            return "in", t / self.IN
-        return "out", 1 - (t - self.IN) / self.OUT
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        _, k = self.phase()
-        r = 70 if self.still else 40 + 60 * (0.5 - 0.5 * math.cos(math.pi * k))
-        c = QColor(C["brk"])
-        c.setAlpha(60)
-        p.setPen(QPen(QColor(C["brk"]), 2))
-        p.setBrush(c)
-        p.drawEllipse(QPointF(110, 110), r, r)
-
-
-class FeelWindow(QWidget):
-    """I feel off: name what's going on, breathe, write, get a short plan, and later "Better?". Covers the screen,
-    the rest dimmed. actions: start_focus(min), start_break(min), start_nap(min), timer_busy(), meetings_today(),
-    toast(msg, ms)."""
-    BREATH_S = 30
-    WRAP = 560
-
-    def __init__(self, store, actions):
-        super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setWindowTitle("I feel off")
-        self.store, self.actions = store, actions
-        self.card = QFrame(self)
-        self.card.setObjectName("feelCard")
-        self.card.setFixedWidth(620)
-        self.body = QVBoxLayout(self.card)
-        self.body.setContentsMargins(30, 26, 30, 22)
-        self.body.setSpacing(10)
-        outer = QVBoxLayout(self)
-        outer.addStretch(1)
-        mid = QHBoxLayout()
-        mid.addStretch(1)
-        mid.addWidget(self.card)
-        mid.addStretch(1)
-        outer.addLayout(mid)
-        outer.addStretch(1)
-        self.tick = QTimer(self)
-        self.tick.timeout.connect(self._breathe_tick)
-        self.page = ""
-        self.pending = []          # check-backs still to show: [(entry, due monotonic)]
-        # ponytail: a pending check-back lives in memory only, so a restart drops it (the entry stays logged)
-        self.reset()
-
-    # ------------------------------------------------------------ state
-    def reset(self):
-        self.tags = {row: [] for row, _, _ in FEEL_ROWS}
-        self.words, self.answers, self.block, self.park = "", {}, 10, True
-        self.more, self.pi, self._going = set(), 0, 1
-        self.entry_id = uuid.uuid4().hex[:10]
-
-    def open(self):
-        if self.isVisible() and self.page != "check":
-            force_foreground(self)
-            return
-        self.reset()
-        try:
-            meetings = int(self.actions.get("meetings_today", lambda: 0)())
-        except Exception:
-            meetings = 0
-        self.context = feel_context(meetings)
-        self.history = feel_rows()
-        counts, likely = feel_counts(self.history), feel_likely(self.context)
-        self.options = feel_options(self.store.settings)
-        self.order = {row: feel_rank(self.options[row], counts, likely) for row in self.options}
-        self._cover()
-        self.show_pick()
-        force_foreground(self)
-
-    def _cover(self):
-        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
-        self.setGeometry(screen.geometry())
-        self.setStyleSheet(f"""
-            QFrame#feelCard {{ background: {C['surface']}; border: 1px solid {C['border']}; border-radius: 16px; }}
-            QFrame#feelCard QLabel {{ color: {C['text']}; background: transparent; }}
-            QFrame#feelCard QLabel#feelDim {{ color: {C['dim']}; }}
-            QFrame#feelCard QLabel#feelRow {{ color: {C['dim']}; font-size: 11px; font-weight: 600; letter-spacing: 1px; }}
-            QFrame#feelCard QLabel#feelHeavy {{ color: {C['warn']}; }}
-            QPushButton {{ color: {C['text']}; background: {C['surface_hi']}; border: 1px solid {C['border']};
-                           border-radius: 8px; padding: 6px 14px; }}
-            QPushButton:hover {{ border-color: {C['dim']}; }}
-            QPushButton#feelPrimary {{ background: {C['accent']}; border-color: {C['accent']}; color: white; }}
-            QPushButton#feelPrimary:disabled {{ background: {C['disabled']}; border-color: {C['disabled']}; }}
-            QPushButton#feelChip {{ border-radius: 13px; padding: 4px 11px; background: {C['field']}; }}
-            QPushButton#feelChip:checked {{ background: {C['brk_bg']}; border-color: {C['brk']}; color: {C['text']}; }}
-            QPushButton#feelMore, QPushButton#feelLink {{ border: none; background: transparent; color: {C['dim']};
-                           padding: 4px 6px; }}
-            QPushButton#feelMore:hover, QPushButton#feelLink:hover {{ color: {C['text']}; }}
-            QLineEdit, QPlainTextEdit {{ color: {C['text']}; background: {C['field']}; border: 1px solid {C['border']};
-                           border-radius: 8px; padding: 6px 8px; }}
-            QRadioButton, QCheckBox {{ color: {C['text']}; background: transparent; }}
-{seg_css()}""")
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        bg = QColor(C["bg"])
-        bg.setAlpha(150 if self.page == "check" else 235)
-        p.fillRect(self.rect(), bg)
-
-    def showEvent(self, e):
-        super().showEvent(e)
-        apply_share_privacy(self)
-
-    def keyPressEvent(self, e):
-        if e.key() == Qt.Key_Escape:
-            self.close_early()
-        else:
-            super().keyPressEvent(e)
-
-    # ------------------------------------------------------------ building blocks
-    def _clear(self):
-        self.tick.stop()
-        while self.body.count():
-            item = self.body.takeAt(0)
-            if item.widget():
-                item.widget().hide()
-                item.widget().deleteLater()
-
-    def _label(self, text, kind="", font=None, wrap=True):
-        lab = QLabel(text, self.card)
-        if kind:
-            lab.setObjectName(kind)
-        if font:
-            lab.setFont(font)
-        lab.setWordWrap(wrap)
-        return lab
-
-    def _title(self, text, sub=""):
-        self.body.addWidget(self._label(text, font=serif_font(26, italic=False)))
-        if sub:
-            self.body.addWidget(self._label(sub, "feelDim"))
-
-    def _button(self, text, fn, primary=False):
-        b = QPushButton(text, self.card)
-        b.setCursor(Qt.PointingHandCursor)
-        if primary:
-            b.setObjectName("feelPrimary")
-        b.clicked.connect(lambda _=False: fn())
-        return b
-
-    def _buttons(self, left=(), right=()):
-        w = QWidget(self.card)
-        hl = QHBoxLayout(w)
-        hl.setContentsMargins(0, 10, 0, 0)
-        for b in left:
-            hl.addWidget(b)
-        hl.addStretch(1)
-        for b in right:
-            hl.addWidget(b)
-        self.body.addWidget(w)
-        return w
-
-    def _wrap(self, widgets, parent=None):
-        """Chips in lines that fit the card (the codebase has no flow layout)."""
-        box = QWidget(parent or self.card)
-        v = QVBoxLayout(box)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(6)
-        line, used = None, self.WRAP
-        for w in widgets:
-            w.setParent(box)
-            need = w.sizeHint().width() + 6
-            if line is None or used + need > self.WRAP:
-                line = QHBoxLayout()
-                line.setSpacing(6)
-                line.addStretch(1)
-                v.addLayout(line)
-                used = 0
-            line.insertWidget(line.count() - 1, w)
-            used += need
-        return box
-
-    def _chip(self, row, label):
-        b = QPushButton(label, self.card)
-        b.setObjectName("feelChip")
-        b.setCheckable(True)
-        b.setChecked(label in self.tags[row])
-        b.setCursor(Qt.PointingHandCursor)
-        b.toggled.connect(lambda on, r=row, l=label: self._toggle(r, l, on))
-        return b
-
-    # ------------------------------------------------------------ 1: what's going on
-    def show_pick(self):
-        self._clear()
-        self.page = "pick"
-        self._title("What's going on?", "Tap what fits, in any row. Nothing has to be exact.")
-        self.search = QLineEdit(self.card)
-        self.search.setPlaceholderText("Or type it: hungry, deadline, want to scroll...")
-        self.search.setText(self.words)
-        self.search.textEdited.connect(self._search)
-        self.search.returnPressed.connect(self._search_enter)
-        self.body.addWidget(self.search)
-        self.found = QWidget(self.card)
-        QVBoxLayout(self.found).setContentsMargins(0, 0, 0, 0)
-        self.body.addWidget(self.found)
-        self.rows_box = QWidget(self.card)
-        QVBoxLayout(self.rows_box).setContentsMargins(0, 4, 0, 0)
-        self.body.addWidget(self.rows_box)
-        self.mirror = self._label("", font=serif_font(17))
-        self.body.addWidget(self.mirror)
-        self.next_btn = self._button("Next", self.show_breathe, primary=True)
-        self._buttons([self._button("Not now", self.close_early)], [self.next_btn])
-        self._fill_rows()
-        self._search(self.words)
-        self.search.setFocus()
-
-    def _visible(self, row):
-        order = self.order[row]
-        top = order[:FEEL_TOP]
-        return top + [l for l in self.tags[row] if l not in top]
-
-    def _fill_rows(self):
-        box = self.rows_box.layout()
-        while box.count():
-            w = box.takeAt(0).widget()
-            if w:
-                w.hide()
-                w.deleteLater()
-        for row, title, _ in FEEL_ROWS:
-            box.addWidget(self._label(title.upper(), "feelRow"))
-            if row in self.more:
-                for g, labels in self.options[row].items():
-                    box.addWidget(self._label(g, "feelDim"))
-                    box.addWidget(self._wrap([self._chip(row, l) for l in labels], self.rows_box))
-                less = self._button("Show fewer", lambda r=row: self._more(r, False))
-                less.setObjectName("feelMore")
-                box.addWidget(self._wrap([less], self.rows_box))
-            else:
-                shown = self._visible(row)
-                chips = [self._chip(row, l) for l in shown]
-                rest = len(self.order[row]) - len(shown)
-                if rest > 0:
-                    more = self._button(f"+ {rest} more", lambda r=row: self._more(r, True))
-                    more.setObjectName("feelMore")
-                    chips.append(more)
-                box.addWidget(self._wrap(chips, self.rows_box))
-        self._update_mirror()
-
-    def _more(self, row, on):
-        (self.more.add if on else self.more.discard)(row)
-        self._fill_rows()
-
-    def _toggle(self, row, label, on):
-        if on and label not in self.tags[row]:
-            self.tags[row].append(label)
-        elif not on and label in self.tags[row]:
-            self.tags[row].remove(label)
-        self._update_mirror()
-
-    def _update_mirror(self):
-        self.mirror.setText(feel_mirror(self.tags))
-        self.next_btn.setEnabled(any(self.tags.values()))
-
-    def _row_of(self, label):
-        return next(row for row, groups in self.options.items() for g in groups.values() if label in g)
-
-    def _search(self, text):
-        box = self.found.layout()
-        while box.count():
-            w = box.takeAt(0).widget()
-            if w:
-                w.hide()
-                w.deleteLater()
-        if not text.strip():
-            return
-        hits = feel_search(text, self.store.settings)
-        chips = []
-        for l in hits:
-            b = self._chip(self._row_of(l), l)
-            b.toggled.connect(lambda _on: self._fill_rows())
-            chips.append(b)
-        if chips:
-            box.addWidget(self._wrap(chips, self.found))
-        word = text.strip()
-        if len(word.split()) <= 3 and word.lower() not in {l.lower() for l in hits}:
-            adds = [self._label(f"Add \"{word[:30]}\" to", "feelDim", wrap=False)]
-            for row, title, _ in FEEL_ROWS:
-                b = self._button(title.split(" (")[0], lambda r=row, w_=word[:30]: self.add_own(r, w_))
-                b.setObjectName("feelLink")
-                adds.append(b)
-            box.addWidget(self._wrap(adds, self.found))
-        elif not hits:
-            box.addWidget(self._label("No match. Your words are kept with this check-in.", "feelDim"))
-
-    def _search_enter(self):
-        """Enter picks every tag the sentence holds and keeps the sentence in the log."""
-        self.words = self.search.text()
-        for l in feel_tag_text(self.search.text(), self.store.settings):
-            row = self._row_of(l)
-            if l not in self.tags[row]:
-                self.tags[row].append(l)
-        self._fill_rows()
-        self._search(self.search.text())
-
-    def add_own(self, row, word):
-        word = word.strip()
-        word = word[:1].upper() + word[1:]
-        if not word:
-            return
-        custom = self.store.settings.setdefault("feel_custom", {})
-        if word not in FEEL_INDEX and word not in custom.setdefault(row, []):
-            custom[row].append(word)
-            self.store.save()
-        self.options = feel_options(self.store.settings)
-        if word not in self.order[row]:
-            self.order[row].insert(0, word)
-        if word not in self.tags[row]:
-            self.tags[row].append(word)
-        self.search.clear()
-        self._search("")
-        self._fill_rows()
-
-    # ------------------------------------------------------------ 2: breathe
-    def show_breathe(self):
-        self._clear()
-        self.page = "breathe"
-        self._title("Breathe with the circle", "In for 4, out for 6. Thirty seconds, then you write.")
-        self.circle = FeelBreath(self.card)
-        holder = QWidget(self.card)
-        row = QHBoxLayout(holder)
-        row.addStretch(1)
-        row.addWidget(self.circle)
-        row.addStretch(1)
-        self.body.addWidget(holder)
-        self.breath_word = self._label("Breathe in", font=serif_font(20))
-        self.breath_word.setAlignment(Qt.AlignCenter)
-        self.body.addWidget(self.breath_word)
-        self._buttons([self._button("Back", self.show_pick)], [self._button("Skip", self.show_prompts)])
-        self.breath_t0 = time.monotonic()
-        self.tick.start(40)
-
-    def _breathe_tick(self):
-        if time.monotonic() - self.breath_t0 >= self.BREATH_S:
-            self.show_prompts()
-            return
-        self.circle.update()
-        self.breath_word.setText("Breathe in" if self.circle.phase()[0] == "in" else "Breathe out, slowly")
-
-    # ------------------------------------------------------------ 3: write
-    def show_prompts(self, start=0, going=1):
-        self.prompts = feel_prompts(self.tags)
-        self.pi, self._going = start, going
-        self._show_prompt()
-
-    def _show_prompt(self):
-        while 0 <= self.pi < len(self.prompts) and self.prompts[self.pi][0] == "one" \
-                and len(feel_task_lines(self.answers)) < 2:
-            lines = feel_task_lines(self.answers)
-            self.answers["one"] = lines[0] if lines else ""
-            self.pi += self._going
-        if self.pi < 0:
-            self.pi = 0
-            self.show_breathe()
-            return
-        if self.pi >= len(self.prompts):
-            self.show_plan()
-            return
-        self._clear()
-        self.page = "write"
-        key, question, hint = self.prompts[self.pi]
-        self.body.addWidget(self._label(f"{self.pi + 1} of {len(self.prompts)}", "feelRow"))
-        self.body.addWidget(self._label(question, font=serif_font(24, italic=False)))
-        self.body.addWidget(self._label(hint, "feelDim"))
-        self.edit = None
-        if key == "one":
-            lines = feel_task_lines(self.answers)
-            self.pick_group = QButtonGroup(self.card)
-            for i, line in enumerate(lines):
-                rb = QRadioButton(line, self.card)
-                rb.setFont(serif_font(17, italic=False))
-                rb.setChecked(line == self.answers.get("one", lines[0]))
-                self.pick_group.addButton(rb, i)
-                self.body.addWidget(rb)
-            self.park_box = QCheckBox(f"Park the other {len(lines) - 1} in my list", self.card)
-            self.park_box.setChecked(self.park)
-            self.body.addWidget(self.park_box)
-        else:
-            self.edit = QPlainTextEdit(self.card)
-            f = serif_font(18, italic=False)
-            self.edit.setFont(f)
-            self.edit.setMinimumHeight(200 if key in ("tasks", "vent") else 120)
-            self.edit.setPlainText(self.answers.get(key, ""))
-            self.body.addWidget(self.edit)
-            self.edit.setFocus()
-        self._buttons([self._button("Back", lambda: self._step(-1))],
-                      [self._button("Skip to the plan", self._to_plan),
-                       self._button("Next", lambda: self._step(1), primary=True)])
-
-    def _keep_answer(self):
-        if self.page != "write":
-            return
-        key = self.prompts[self.pi][0]
-        if key == "one":
-            lines = feel_task_lines(self.answers)
-            i = self.pick_group.checkedId()
-            self.answers["one"] = lines[i] if 0 <= i < len(lines) else (lines[0] if lines else "")
-            self.park = self.park_box.isChecked()
-        elif self.edit is not None:
-            text = self.edit.toPlainText().strip()
-            if text:
-                self.answers[key] = text
-            else:
-                self.answers.pop(key, None)
-
-    def _step(self, d):
-        self._keep_answer()
-        self._going = d
-        self.pi += d
-        self._show_prompt()
-
-    def _to_plan(self):
-        self._keep_answer()
-        lines = feel_task_lines(self.answers)
-        self.answers.setdefault("one", lines[0] if lines else "")
-        self.show_plan()
-
-    # ------------------------------------------------------------ 4: plan
-    def show_plan(self):
-        self._clear()
-        self.page = "plan"
-        self._title("Your next few minutes")
-        m = feel_mirror(self.tags)
-        if m:
-            self.body.addWidget(self._label(m, font=serif_font(16)))
-        self.steps_box = QWidget(self.card)
-        QVBoxLayout(self.steps_box).setContentsMargins(0, 6, 0, 0)
-        self.body.addWidget(self.steps_box)
-        seg_row = QWidget(self.card)
-        sl = QHBoxLayout(seg_row)
-        sl.setContentsMargins(0, 4, 0, 0)
-        sl.addWidget(self._label("Work block", "feelDim", wrap=False))
-        self.seg = Segmented([(5, "5 min"), (10, "10 min"), (15, "15 min")], self.block, seg_row)
-        self.seg.changed.connect(self._set_block)
-        sl.addWidget(self.seg)
-        sl.addStretch(1)
-        self.body.addWidget(seg_row)
-        self.cost = self._label("", "feelDim")
-        self.body.addWidget(self.cost)
-        if feel_heavy_recent(self.history, [l for v in self.tags.values() for l in v]):
-            self.body.addWidget(self._label("This has come up a few times lately. Talking to someone helps. "
-                                            "In the US, call or text 988 any time.", "feelHeavy"))
-        right = []
-        if self.tags["pull"]:
-            anyway = self._button("Do it anyway", lambda: self._finish("anyway", 30))
-            anyway.setToolTip("Go with the pull. It's logged, no judgment, and you'll get a \"Better?\" in 30 min.")
-            right.append(anyway)
-        right.append(self._button("Start", self.start, primary=True))
-        self._buttons([self._button("Back", lambda: self.show_prompts(len(feel_prompts(self.tags)) - 1, -1)),
-                       self._button("Close", lambda: self._finish("closed", 0))], right)
-        self._fill_steps()
-
-    def _set_block(self, minutes):
-        self.block = minutes
-        self._fill_steps()
-
-    def _fill_steps(self):
-        self.plan, cost = feel_plan(self.tags, self.answers, self.block)
-        box = self.steps_box.layout()
-        while box.count():
-            w = box.takeAt(0).widget()
-            if w:
-                w.hide()
-                w.deleteLater()
-        for i, st in enumerate(self.plan, 1):
-            when = f"   {st['min']} min" if st["min"] else ""
-            box.addWidget(self._label(f"{i}.  {st['text']}{when}", font=serif_font(17, italic=False)))
-        self.cost.setText(cost)
-        self.cost.setVisible(bool(cost))
-
-    def prep_min(self):
-        return sum(st["min"] for st in self.plan if not st.get("block"))
-
-    def start(self):
-        a, prep = self.actions, self.prep_min()
-        if a.get("timer_busy", lambda: False)():
-            a["toast"]("A timer is already running. Your plan is saved.", 3000)
-        elif self.plan and self.plan[0].get("nap"):
-            a["start_nap"](18)
-        elif prep:
-            a["start_break"](prep)
-        else:
-            a["start_focus"](self.block)
-        self._finish("start", prep + self.block)
-
-    # ------------------------------------------------------------ log and check back
-    def close_early(self):
-        if self.page == "check":
-            self.hide()
-            return
-        if any(self.tags.values()) or self.words.strip():
-            self._finish("closed", 0)
-        else:
-            self._clear()
-            self.page = ""
-            self.hide()
-
-    def entry(self, chose, delay):
-        return {"id": self.entry_id, "at": datetime.now().isoformat(timespec="seconds"), "context": self.context,
-                "tags": {k: list(v) for k, v in self.tags.items()}, "words": self.words.strip(),
-                "mirror": feel_mirror(self.tags), "answers": dict(self.answers),
-                "plan": [st["text"] for st in feel_plan(self.tags, self.answers, self.block)[0]],
-                "block": self.block, "chose": chose, "delay_min": delay}
-
-    def _finish(self, chose, delay):
-        self._keep_answer()
-        row = self.entry(chose, delay)
-        feel_write(row)
-        if self.park and self.answers.get("one"):
-            for line in feel_task_lines(self.answers):
-                if line != self.answers["one"]:
-                    self.store.new_task(line, source="private_note")
-        if delay:
-            self.pending.append(row)
-            QTimer.singleShot(int(delay * 60000), lambda r=row: self.check_back(r))
-        self._clear()
-        self.page = ""
-        self.hide()
-
-    def check_back(self, row):
-        if self.isVisible() and self.page != "check":      # mid check-in: ask again later
-            QTimer.singleShot(5 * 60000, lambda r=row: self.check_back(r))
-            return
-        if row in self.pending:
-            self.pending.remove(row)
-        self.checking = row
-        self._cover()
-        self._clear()
-        self.page = "check"
-        self._title("Better?")
-        if row.get("mirror"):
-            self.body.addWidget(self._label("Earlier: " + row["mirror"], "feelDim"))
-        self.note = QLineEdit(self.card)
-        self.note.setPlaceholderText("Anything to add? (optional)")
-        self.body.addWidget(self.note)
-        self._buttons([self._button("Ask me later", self.ask_later)],
-                      [self._button(t, lambda k=k: self.answer(k)) for k, t in
-                       (("no", "No"), ("a bit", "A bit"), ("yes", "Yes"))])
-        force_foreground(self)
-        self.update()
-
-    def ask_later(self):
-        row = self.checking
-        self.pending.append(row)
-        QTimer.singleShot(30 * 60000, lambda: self.check_back(row))
-        self._clear()
-        self.page = ""
-        self.hide()
-
-    def answer(self, outcome):
-        feel_write({"kind": "outcome", "id": self.checking.get("id"), "outcome": outcome,
-                    "note": self.note.text().strip(), "at": datetime.now().isoformat(timespec="seconds")})
-        self._clear()
-        self.page = ""
-        self.hide()
-        self.actions["toast"]("Logged. Thanks for checking in.", 2500)
-
-
 # ---------------------------------------------------------------- updates
 def update_script(path=None, newer_only=False):
     """Restart / update: swap in the newest parking_lot.py from GitHub. Only this file changes; notes stay.
@@ -28467,7 +27564,7 @@ def update_exe():
         if _version(rel["tag_name"]) <= _version(APP_VERSION):
             return "current"
         url = next(a["browser_download_url"] for a in rel["assets"] if a["name"] == SETUP_NAME)
-        if not url.startswith(GITHUB_URL + "/releases/download/"):
+        if not url.startswith(GITHUB_URL.rsplit("/", 1)[0] + "/"):   # the owner, not the repo: a rename must not block updates
             raise ValueError(f"unexpected download link {url}")
         with urllib.request.urlopen(url, timeout=30) as r:
             data = r.read()
@@ -28649,7 +27746,6 @@ def main():
             ctx.hotkeys_stop = hotkeys.stop
             ctx.flags_changed = lambda: (holder["panel"].flags_changed(), holder["quickbox"].build_flags())
             ctx.hotkeys_resume = apply_hotkeys
-            ctx.open_feel, ctx.copy_feel = open_feel, copy_feel
             ctx.copy_export, ctx.open_analyses = copy_export, open_analyses
             ctx.nudges, ctx.noise, ctx.peek, ctx.media = holder["nudges"], holder["noise"], holder["peek"], holder["media"]
             ctx.noise_sync, ctx.noise_vol, ctx.start_tour = holder["noise_sync"], holder["noise_vol"], holder["start_tour"]
@@ -28664,7 +27760,6 @@ def main():
         panel_, quick_ = holder["panel"], holder["quickbox"]
         m.addAction("Full list" + ("  (hide)" if panel_.isVisible() else ""), panel_.toggle)
         m.addAction("Quick note", quick_.popup)
-        m.addAction("I feel off...", open_feel)
         if timer.running or timer.overrun_since:
             m.addSeparator()
             if timer.overrun_since and not timer.running:
@@ -28826,8 +27921,6 @@ def main():
         menu.addAction("Copy everything for AI", lambda: copy_export(None))
         menu.addAction("Copy as a file (everything)", lambda: copy_export(None, as_file=True))
         menu.addSeparator()
-        menu.addAction("Copy I feel off check-ins for AI", copy_feel)
-        menu.addSeparator()
         menu.addAction("Add AI analysis (paste the answer)...", lambda: open_analyses(new=True))
         n = len(load_analyses())
         menu.addAction(f"Open AI analyses ({n} saved)...", open_analyses)
@@ -28870,30 +27963,10 @@ def main():
         timer.start(minutes, kind)
         bubble.refresh_shape()
 
-    def meetings_today():
-        today = datetime.now().date()
-        return sum(1 for e in calendar.events if e.get("start") and e["start"].date() == today)
-
-    def open_feel():
-        w = holder.get("feel")
-        if w is None:
-            w = holder["feel"] = FeelWindow(store, {
-                "start_focus": lambda n: start_timer(n, "focus"), "start_break": lambda n: start_timer(n, "break"),
-                "start_nap": start_nap, "timer_busy": lambda: timer.running, "meetings_today": meetings_today,
-                "toast": toast})
-        w.open()
-
-    def copy_feel():
-        text, n = feel_ai_text()
-        if not n:
-            toast("No I feel off check-ins yet.", 2500)
-            return
-        QGuiApplication.clipboard().setText(text)
-        toast(f"Copied {n} check-in{'s' if n != 1 else ''} with a question. Paste into your AI chat.", 4000)
 
     def apply_hotkeys():
         hotkeys.apply(setting("hotkey_quick", DEFAULT_HOTKEY_QUICK), setting("hotkey_panel", DEFAULT_HOTKEY_PANEL),
-                      setting("hotkey_feel", DEFAULT_HOTKEY_FEEL), setting("hotkey_calendar", DEFAULT_HOTKEY_CALENDAR))
+                      calendar_seq=setting("hotkey_calendar", DEFAULT_HOTKEY_CALENDAR))
 
     def start_nap(minutes):
         if timer.running:
@@ -28993,7 +28066,6 @@ def main():
             return
         panel.toggle()
     hotkeys.panel.connect(panel_hotkey)
-    hotkeys.feel.connect(open_feel)
     hotkeys.calendar.connect(lambda: getattr(panel, "open_calendar", lambda: None)())   # set once the bar exists
     apply_hotkeys()
 

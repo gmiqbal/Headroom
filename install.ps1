@@ -1,10 +1,10 @@
 # Headroom installer for Windows. No admin needed.
-# Run:  powershell -c "irm https://raw.githubusercontent.com/gmiqbal/ParkThatThought/main/install.ps1 | Out-String | iex"
+# Run:  powershell -c "irm https://raw.githubusercontent.com/gmiqbal/Headroom/main/install.ps1 | Out-String | iex"
 # Running it again updates the app. Your notes (parking_lot_data) are never touched.
 & {
     $ProgressPreference = "SilentlyContinue"
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $repo = "https://raw.githubusercontent.com/gmiqbal/ParkThatThought/main"
+    $repo = "https://raw.githubusercontent.com/gmiqbal/Headroom/main"
     $dir = Join-Path $env:LOCALAPPDATA "ParkThatThought"
     $script = Join-Path $dir "parking_lot.py"
     $venv = Join-Path $dir "venv"
