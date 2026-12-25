@@ -165,7 +165,7 @@ A small icon peeks out to remind you to rest your eyes every 20 minutes and drin
 
 The same notes on your phone: tabs, steps, stars, tags, deadlines, photos and reminders with an alarm. A floating bubble opens the list over any app. Hold it to add a thought. There's a focus timer too.
 
-**This is an early version (0.8).** It isn't on the Play Store, so you install it yourself. It needs Android 11 or newer.
+**This is an early version (0.9).** It isn't on the Play Store, so you install it yourself. It needs Android 11 or newer.
 
 1. On your phone, open the [Android app download](https://github.com/gmiqbal/Headroom/releases/download/android/Headroom.apk) (about 25 MB).
 2. Android asks you to allow installs from your browser. Allow it and open the file.
